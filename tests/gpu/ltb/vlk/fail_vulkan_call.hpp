@@ -8,12 +8,31 @@
 #include "ltb/vlk/vulkan.hpp"
 
 // standard
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace ltb::vlk
 {
+
+struct FailVulkanCallSettings
+{
+    /// \brief What the failing calls return.
+    vk::Result result = vk::Result::eErrorOutOfDeviceMemory;
+
+    /// \brief How many calls go through before the first one fails.
+    uint32 calls_to_allow = 0U;
+
+    /// \brief How many calls fail before calls go through again. Fewer than "all" makes
+    ///        a failure that goes away by itself.
+    uint32 calls_to_fail = std::numeric_limits< uint32 >::max( );
+
+    /// \brief Calls the real function anyway, then returns `result` instead of what it
+    ///        returned. For results that are reported after the work was done, such as a
+    ///        present that reports `eErrorOutOfDateKHR` or `eSuboptimalKHR`.
+    bool call_real_function = false;
+};
 
 /// \brief Makes one Vulkan call fail for as long as this object exists, so the code that
 ///        handles the failure can be tested with a real device.
@@ -29,19 +48,17 @@ namespace ltb::vlk
 /// so the library's calls reach those definitions instead of the Vulkan loader's. They
 /// either return the injected result or forward the call to the real function.
 ///
+/// Functions that take a `VkQueue` find the real function through the queue's device.
+/// `vkGetDeviceQueue` is replaced too, to remember which device each queue came from.
+///
 /// Limits: only the functions in `supported_functions()` can fail (the constructor
 /// asserts on any other name), only one fault can be active at a time, and it isn't
 /// thread safe.
 class FailVulkanCall
 {
 public:
-    /// \brief Fails every call to `function` with `result`, after letting the first
-    ///        `calls_to_allow` calls through.
-    explicit FailVulkanCall(
-        std::string_view function,
-        vk::Result       result         = vk::Result::eErrorOutOfDeviceMemory,
-        uint32           calls_to_allow = 0U
-    );
+    /// \brief Fails calls to `function` as `settings` says (by default, every call).
+    explicit FailVulkanCall( std::string_view function, FailVulkanCallSettings settings = { } );
     ~FailVulkanCall( );
 
     FailVulkanCall( FailVulkanCall const& )                    = delete;

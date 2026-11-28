@@ -102,6 +102,35 @@ TEST_F( WindowSurfaceTest, PresentationIsRebuiltWhenTheWindowSizeChanges )
     EXPECT_NE( presentation->swapchain( ).get( ), resized_swapchain );
 }
 
+TEST_F( WindowSurfaceTest, RebuildingKeepsTheSwapchainSettings )
+{
+    auto const window = HeadlessSurfaceWindow{ };
+
+    auto const gpu = objs::VulkanGpu::create( window );
+    ASSERT_TRUE( gpu.has_value( ) ) << gpu.error( ).error_message( );
+
+    // FIFO is the one present mode every device supports.
+    auto const fifo_only    = std::vector{ vk::PresentModeKHR::eFifo };
+    auto       presentation = objs::VulkanPresentation::
+        create( *gpu, { .swapchain = { .preferred_present_modes = fifo_only } } );
+    ASSERT_TRUE( presentation.has_value( ) ) << presentation.error( ).error_message( );
+
+    auto const rebuilt = presentation->rebuild( *gpu, { .rebuild = objs::Rebuild::Always } );
+    ASSERT_TRUE( rebuilt.has_value( ) ) << rebuilt.error( ).error_message( );
+    EXPECT_EQ( presentation->swapchain( ).settings( ).preferred_present_modes, fifo_only );
+
+    // Settings given to the rebuild replace them.
+    auto const defaults = SwapchainSettings{ };
+    auto const replaced
+        = presentation
+              ->rebuild( *gpu, { .rebuild = objs::Rebuild::Always, .swapchain = defaults } );
+    ASSERT_TRUE( replaced.has_value( ) ) << replaced.error( ).error_message( );
+    EXPECT_EQ(
+        presentation->swapchain( ).settings( ).preferred_present_modes,
+        defaults.preferred_present_modes
+    );
+}
+
 // Needs a display as well as a GPU, so it is skipped on machines without one. The
 // fixture's windowless GPU is only used to skip the test when there is no Vulkan device.
 TEST_F( HeadlessGpuTest, GpuPresentsToAGlfwWindowItDoesNotOwn )

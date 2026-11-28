@@ -101,8 +101,11 @@ auto VulkanCommandAndSync::create(
     };
 }
 
-auto VulkanCommandAndSync::start_frame( Swapchain const& swapchain, FrameCommands const commands )
-    -> utils::Result< std::optional< FrameInfo > >
+auto VulkanCommandAndSync::start_frame(
+    Swapchain const&    swapchain,
+    FrameCommands const commands,
+    vk::Queue const     submit_queue
+) -> utils::Result< std::optional< FrameInfo > >
 {
     // A frame was abandoned on this swapchain. It has to be rebuilt first.
     if ( abandoned_swapchain_ == swapchain.get( ) )
@@ -110,6 +113,10 @@ auto VulkanCommandAndSync::start_frame( Swapchain const& swapchain, FrameCommand
         return std::nullopt;
     }
     abandoned_swapchain_ = nullptr;
+
+    // Cleaning up after an abandoned frame failed. Acquiring an image with a semaphore
+    // that is still signaled isn't allowed, so this has to work first.
+    LTB_CHECK( this->wait_for_unwaited_semaphores( submit_queue ) );
 
     LTB_CHECK( auto frame, this->start_frame( commands ) );
 
@@ -151,9 +158,14 @@ auto VulkanCommandAndSync::start_frame( FrameCommands const commands ) -> utils:
     auto const& command_buffer  = frame_objects.command_buffer;
     auto const& in_flight_fence = frame_objects.frame_fence;
 
-    auto const     fences       = std::array{ in_flight_fence };
-    constexpr auto wait_for_all = true;
-    VK_CHECK( device_.waitForFences( fences, wait_for_all, max_possible_timeout ) );
+    // After a failed submission nothing will signal the fence, and there is nothing to wait
+    // for: the slot's earlier work was waited for before that frame was recorded.
+    if ( !fence_reset_without_submit_ )
+    {
+        auto const     fences       = std::array{ in_flight_fence };
+        constexpr auto wait_for_all = true;
+        VK_CHECK( device_.waitForFences( fences, wait_for_all, max_possible_timeout ) );
+    }
 
     if ( FrameCommands::RecordEachFrame == commands )
     {
@@ -233,37 +245,76 @@ auto VulkanCommandAndSync::get_present_semaphore( FrameInfo const& frame )
 }
 
 auto VulkanCommandAndSync::abandon_frame(
-    FrameInfo const&     frame,
-    Swapchain const&     swapchain,
-    vk::Queue const&     submit_queue,
-    ImageSemaphore const image_semaphore
+    FrameInfo const&        frame,
+    Swapchain const&        swapchain,
+    vk::Queue const&        submit_queue,
+    UnwaitedSemaphore const unwaited
 ) -> void
 {
     // The acquired image is never presented. Rebuilding the swapchain disposes of it.
     abandoned_swapchain_ = swapchain.get( );
 
-    if ( ImageSemaphore::Used == image_semaphore )
+    switch ( unwaited )
     {
-        return;
+        case UnwaitedSemaphore::ImageAvailable:
+            unwaited_semaphores_.push_back( frame.image_semaphore );
+            break;
+        case UnwaitedSemaphore::RenderFinished:
+            // `submit_for_present` found it already, so this only fails if that changed.
+            if ( auto const render_finished = this->get_present_semaphore( frame ) )
+            {
+                unwaited_semaphores_.push_back( render_finished.value( ) );
+            }
+            else
+            {
+                spdlog::error(
+                    "Could not find the semaphore of an abandoned frame: {}",
+                    render_finished.error( ).error_message( )
+                );
+            }
+            break;
     }
 
-    // Acquiring the image set the semaphore up to be signaled, and nothing waited for it.
-    // It can't be used to acquire again until something does, so submit a batch with no
-    // commands whose only job is to wait for it.
-    constexpr auto wait_stage  = vk::PipelineStageFlags{ vk::PipelineStageFlagBits::eAllCommands };
-    auto const     submit_info = vk::SubmitInfo{ }
-                                     .setWaitSemaphores( frame.image_semaphore )
-                                     .setWaitDstStageMask( wait_stage );
+    if ( auto const waited = this->wait_for_unwaited_semaphores( submit_queue ); !waited )
+    {
+        spdlog::error(
+            "{}. The next frame will try again before it acquires an image.",
+            waited.error( ).error_message( )
+        );
+    }
+}
+
+auto VulkanCommandAndSync::wait_for_unwaited_semaphores( vk::Queue const& submit_queue )
+    -> utils::Result< void >
+{
+    if ( unwaited_semaphores_.empty( ) )
+    {
+        return utils::success( );
+    }
+
+    auto const wait_stages = std::vector< vk::PipelineStageFlags >(
+        unwaited_semaphores_.size( ),
+        vk::PipelineStageFlagBits::eAllCommands
+    );
+    auto const submit_info = vk::SubmitInfo{ }
+                                 .setWaitSemaphores( unwaited_semaphores_ )
+                                 .setWaitDstStageMask( wait_stages );
 
     if ( auto const result = submit_queue.submit( submit_info, nullptr );
          vk::Result::eSuccess != result )
     {
-        // Nothing more can be done here. The next frame will report what is wrong.
-        spdlog::error(
-            "Could not reset the image semaphore of an abandoned frame: {}",
+        return LTB_MAKE_UNEXPECTED_ERROR(
+            "Could not reset the semaphores of an abandoned frame (submitting a batch that "
+            "waits for them failed: {})",
             vk::to_string( result )
         );
     }
+    unwaited_semaphores_.clear( );
+
+    // The semaphores can't be signaled or waited for again until that batch is done.
+    VK_CHECK( submit_queue.waitIdle( ) );
+
+    return utils::success( );
 }
 
 auto VulkanCommandAndSync::submit_for_present(
@@ -314,7 +365,18 @@ auto VulkanCommandAndSync::submit(
     auto const fences = std::array{ frame.frame_fence };
     VK_CHECK( device_.resetFences( fences ) );
 
-    VK_CHECK( submit_queue.submit( submit_info, frame.frame_fence ) );
+    if ( auto const result = submit_queue.submit( submit_info, frame.frame_fence );
+         vk::Result::eSuccess != result )
+    {
+        // A failed submission leaves the fence as it was: reset, with nothing to signal it.
+        fence_reset_without_submit_ = true;
+        return LTB_MAKE_UNEXPECTED_ERROR(
+            "Submitting frame slot {}'s commands to the queue failed: {}",
+            frame.frame_index,
+            vk::to_string( result )
+        );
+    }
+    fence_reset_without_submit_ = false;
 
     return utils::success( );
 }

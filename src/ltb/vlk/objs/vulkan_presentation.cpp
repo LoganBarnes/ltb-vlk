@@ -80,20 +80,22 @@ auto VulkanPresentation::create( VulkanGpu const& gpu, VulkanPresentationSetting
 auto VulkanPresentation::rebuild( VulkanGpu const& gpu, VulkanPresentationRebuildSettings settings )
     -> utils::Result< void >
 {
+    auto swapchain_settings = settings.swapchain.value_or( targets_.swapchain.settings( ) );
+
     if ( ExtentMode::FromSurface == settings.extent_mode )
     {
-        settings.swapchain.extent = gpu.surface( ).framebuffer_size( );
+        swapchain_settings.extent = gpu.surface( ).framebuffer_size( );
     }
 
     // A minimized window has a 0x0 extent. Keep the current swapchain (and everything built
     // on it) until the window has a real size again, since a 0x0 swapchain can't be created.
-    if ( ( 0U == settings.swapchain.extent.width ) || ( 0U == settings.swapchain.extent.height ) )
+    if ( ( 0U == swapchain_settings.extent.width ) || ( 0U == swapchain_settings.extent.height ) )
     {
         return utils::success( );
     }
 
     if ( ( Rebuild::IfSizeChanged == settings.rebuild )
-         && ( settings.swapchain.extent == targets_.swapchain.settings( ).extent ) )
+         && ( swapchain_settings.extent == targets_.swapchain.settings( ).extent ) )
     {
         return utils::success( );
     }
@@ -106,7 +108,7 @@ auto VulkanPresentation::rebuild( VulkanGpu const& gpu, VulkanPresentationRebuil
         Swapchain::create(
             gpu.device( ),
             gpu.surface( ),
-            std::move( settings.swapchain ),
+            std::move( swapchain_settings ),
             &targets_.swapchain
         )
     );

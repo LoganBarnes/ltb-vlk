@@ -126,11 +126,14 @@ public:
     /// (e.g. `VulkanPresentation::rebuild( gpu, { .rebuild = Rebuild::Always } )`) before
     /// the next frame. If the image couldn't be acquired, `record` isn't called.
     ///
-    /// Recovering from an error: if `record` (or a later step) fails, the error is
+    /// Recovering from an error: if acquiring the image fails, the error is returned and
+    /// the next call simply tries again. If `record` (or a later step) fails, the error is
     /// returned and the frame is abandoned. Its swapchain image was acquired but can't be
     /// presented, so the swapchain has to be rebuilt before it is used again. Until it
     /// is, calls with the same swapchain return `NeedsRebuild` without doing anything.
-    /// After the rebuild, frames run normally again, in the same frame slot.
+    /// After the rebuild, frames run normally again, in the same frame slot. If the
+    /// cleanup after a failure fails as well (e.g. the queue keeps refusing work), the
+    /// next call finishes it first, and returns the error if it fails again.
     template < RecordsFrame Record >
     auto
     render_frame( Swapchain const& swapchain, RenderFrameSettings const& settings, Record&& record )
@@ -146,7 +149,10 @@ public:
             "RenderFrameSettings::present_queue has to be set (the device's surface queue)"
         );
 
-        LTB_CHECK( auto const maybe_frame, this->start_frame( swapchain, settings.commands ) );
+        LTB_CHECK(
+            auto const maybe_frame,
+            this->start_frame( swapchain, settings.commands, settings.submit_queue )
+        );
         if ( !maybe_frame.has_value( ) )
         {
             return SwapchainStatus::NeedsRebuild;
@@ -159,21 +165,36 @@ public:
              = this->record_commands( frame, settings.commands, std::forward< Record >( record ) );
              !recorded )
         {
-            this->abandon_frame( frame, swapchain, settings.submit_queue, ImageSemaphore::Pending );
+            this->abandon_frame(
+                frame,
+                swapchain,
+                settings.submit_queue,
+                UnwaitedSemaphore::ImageAvailable
+            );
             return std::unexpected( recorded.error( ) );
         }
 
         if ( auto submitted = this->submit_for_present( frame, settings ); !submitted )
         {
-            this->abandon_frame( frame, swapchain, settings.submit_queue, ImageSemaphore::Pending );
+            this->abandon_frame(
+                frame,
+                swapchain,
+                settings.submit_queue,
+                UnwaitedSemaphore::ImageAvailable
+            );
             return std::unexpected( submitted.error( ) );
         }
 
         auto status = this->present_frame( frame, swapchain, settings.present_queue );
         if ( !status )
         {
-            // The submitted commands already waited for the image.
-            this->abandon_frame( frame, swapchain, settings.submit_queue, ImageSemaphore::Used );
+            // The submitted commands waited for the image, but nothing waited for them.
+            this->abandon_frame(
+                frame,
+                swapchain,
+                settings.submit_queue,
+                UnwaitedSemaphore::RenderFinished
+            );
             return status;
         }
         this->increment_frame( );
@@ -250,8 +271,9 @@ private:
     );
 
     /// \brief Waits for this frame slot's previous work, then acquires the next swapchain
-    ///        image. Returns `std::nullopt` if the swapchain is out of date.
-    auto start_frame( Swapchain const& swapchain, FrameCommands commands )
+    ///        image. Returns `std::nullopt` if the swapchain is out of date. `submit_queue`
+    ///        is used to finish cleaning up after an earlier frame, if that is needed.
+    auto start_frame( Swapchain const& swapchain, FrameCommands commands, vk::Queue submit_queue )
         -> utils::Result< std::optional< FrameInfo > >;
 
     /// \brief Waits for this frame slot's previous work.
@@ -272,22 +294,31 @@ private:
         return utils::success( );
     }
 
-    /// \brief Whether a frame's image semaphore is still waiting to be waited for.
-    enum class ImageSemaphore
+    /// \brief The semaphore of an abandoned frame that was signaled (or will be) without
+    ///        anything waiting for it.
+    enum class UnwaitedSemaphore
     {
-        Pending,
-        Used,
+        /// \brief Acquiring the image signals it, and the commands that wait for it were
+        ///        never submitted.
+        ImageAvailable,
+
+        /// \brief The submitted commands signal it, and the image was never presented.
+        RenderFinished,
     };
 
     /// \brief Makes a frame that failed after its swapchain image was acquired safe to
     ///        leave behind: the frame slot can be used again, and `swapchain` is refused
     ///        until it is rebuilt (which is what disposes of the acquired image).
     auto abandon_frame(
-        FrameInfo const& frame,
-        Swapchain const& swapchain,
-        vk::Queue const& submit_queue,
-        ImageSemaphore   image_semaphore
+        FrameInfo const&  frame,
+        Swapchain const&  swapchain,
+        vk::Queue const&  submit_queue,
+        UnwaitedSemaphore unwaited
     ) -> void;
+
+    /// \brief Waits for the semaphores in `unwaited_semaphores_` with a batch that has no
+    ///        commands, and for that batch to finish, so they can be signaled again.
+    auto wait_for_unwaited_semaphores( vk::Queue const& submit_queue ) -> utils::Result< void >;
 
     /// \brief Submits the frame so it waits for its swapchain image (and anything in the
     ///        settings) and signals the semaphore `present_frame` waits for.
@@ -319,6 +350,15 @@ private:
 
     /// \brief The swapchain a frame was abandoned on, until a different one is used.
     vk::SwapchainKHR abandoned_swapchain_ = nullptr;
+
+    /// \brief Semaphores of abandoned frames that are signaled but couldn't be waited for
+    ///        yet. A binary semaphore can't be signaled again until something waits for it.
+    std::vector< vk::Semaphore > unwaited_semaphores_ = { };
+
+    /// \brief The current frame slot's fence was reset for a submission that failed, so
+    ///        nothing will signal it and waiting for it would never end. Only the current
+    ///        slot can be in this state: a failed frame doesn't move to the next slot.
+    bool fence_reset_without_submit_ = false;
 
     // The command buffers are destroyed before their pool (member order).
     CommandPool                  command_pool_;

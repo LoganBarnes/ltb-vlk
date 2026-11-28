@@ -43,9 +43,12 @@ enum class Rebuild
 
 struct VulkanPresentationRebuildSettings
 {
-    Rebuild           rebuild     = Rebuild::IfSizeChanged;
-    ExtentMode        extent_mode = ExtentMode::FromSurface;
-    SwapchainSettings swapchain   = { };
+    Rebuild    rebuild     = Rebuild::IfSizeChanged;
+    ExtentMode extent_mode = ExtentMode::FromSurface;
+
+    /// \brief The new swapchain's settings. By default, the current swapchain's. Either
+    ///        way, the extent is replaced by the surface's if `extent_mode` says so.
+    std::optional< SwapchainSettings > swapchain = std::nullopt;
 };
 
 struct BeginRenderPassSettings

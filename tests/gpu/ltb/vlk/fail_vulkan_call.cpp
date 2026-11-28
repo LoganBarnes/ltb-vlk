@@ -9,6 +9,7 @@
 // standard
 #include <algorithm>
 #include <optional>
+#include <unordered_map>
 
 namespace ltb::vlk
 {
@@ -20,7 +21,15 @@ struct Fault
     std::string function       = { };
     VkResult    result         = VK_SUCCESS;
     uint32      calls_to_allow = 0U;
+    uint32      calls_to_fail  = 0U;
+    bool        call_anyway    = false;
     uint32      times_failed   = 0U;
+};
+
+struct Injection
+{
+    VkResult result      = VK_SUCCESS;
+    bool     call_anyway = false;
 };
 
 /// \brief The active fault, if any. Only one at a time.
@@ -30,8 +39,15 @@ auto active_fault( ) -> std::optional< Fault >&
     return fault;
 }
 
-/// \brief The result to return instead of calling `function`, if it should fail now.
-auto injected_result( std::string_view const function ) -> std::optional< VkResult >
+/// \brief The device each queue came from (see the `vkGetDeviceQueue` replacement).
+auto queue_devices( ) -> std::unordered_map< VkQueue, VkDevice >&
+{
+    static auto devices = std::unordered_map< VkQueue, VkDevice >{ };
+    return devices;
+}
+
+/// \brief What to do instead of only calling `function`, if it should fail now.
+auto injection( std::string_view const function ) -> std::optional< Injection >
 {
     auto& fault = active_fault( );
     if ( !fault.has_value( ) || ( fault->function != function ) )
@@ -43,29 +59,55 @@ auto injected_result( std::string_view const function ) -> std::optional< VkResu
         --fault->calls_to_allow;
         return std::nullopt;
     }
+    if ( fault->times_failed >= fault->calls_to_fail )
+    {
+        return std::nullopt;
+    }
     ++fault->times_failed;
-    return fault->result;
+    return Injection{ .result = fault->result, .call_anyway = fault->call_anyway };
 }
 
-/// \brief Returns the injected result, or forwards the call to the real device function.
-///        `vkGetDeviceProcAddr` isn't replaced, so it finds the real one.
+/// \brief Returns the injected result, or calls the real function, which is found through
+///        `device`. `vkGetDeviceProcAddr` isn't replaced, so it finds the real one.
+template < typename Function, typename... Args >
+auto fail_or_call( char const* const name, VkDevice const device, Args... args ) -> VkResult
+{
+    auto const injected = injection( name );
+    if ( injected.has_value( ) && !injected->call_anyway )
+    {
+        return injected->result;
+    }
+    auto const function = reinterpret_cast< Function >( ::vkGetDeviceProcAddr( device, name ) );
+    auto const result   = function( args... );
+    return injected.has_value( ) ? injected->result : result;
+}
+
+/// \brief For functions whose first parameter is the device.
 template < typename Function, typename... Args >
 auto fail_or_forward( char const* const name, VkDevice const device, Args... args ) -> VkResult
 {
-    if ( auto const result = injected_result( name ) )
+    return fail_or_call< Function >( name, device, device, args... );
+}
+
+/// \brief For functions whose first parameter is a queue.
+template < typename Function, typename... Args >
+auto fail_or_forward( char const* const name, VkQueue const queue, Args... args ) -> VkResult
+{
+    auto const& devices = queue_devices( );
+    auto const  device  = devices.find( queue );
+    if ( device == devices.end( ) )
     {
-        return result.value( );
+        ADD_FAILURE( ) << name << " was called with a queue that vkGetDeviceQueue didn't return";
+        return VK_ERROR_UNKNOWN;
     }
-    auto const function = reinterpret_cast< Function >( ::vkGetDeviceProcAddr( device, name ) );
-    return function( device, args... );
+    return fail_or_call< Function >( name, device->second, queue, args... );
 }
 
 } // namespace
 
 FailVulkanCall::FailVulkanCall(
-    std::string_view const function,
-    vk::Result const       result,
-    uint32 const           calls_to_allow
+    std::string_view const       function,
+    FailVulkanCallSettings const settings
 )
 {
     auto const& supported = supported_functions( );
@@ -75,8 +117,10 @@ FailVulkanCall::FailVulkanCall(
 
     active_fault( ) = Fault{
         .function       = std::string{ function },
-        .result         = static_cast< VkResult >( result ),
-        .calls_to_allow = calls_to_allow,
+        .result         = static_cast< VkResult >( settings.result ),
+        .calls_to_allow = settings.calls_to_allow,
+        .calls_to_fail  = settings.calls_to_fail,
+        .call_anyway    = settings.call_real_function,
     };
 }
 
@@ -98,6 +142,9 @@ auto FailVulkanCall::supported_functions( ) -> std::vector< std::string > const&
         "vkAllocateMemory",
         "vkBindBufferMemory",
         "vkMapMemory",
+        "vkAcquireNextImageKHR",
+        "vkQueueSubmit",
+        "vkQueuePresentKHR",
     };
     return functions;
 }
@@ -153,6 +200,60 @@ extern "C"
     {
         return ltb::vlk::fail_or_forward<
             PFN_vkMapMemory >( "vkMapMemory", device, memory, offset, size, flags, data );
+    }
+
+    VKAPI_ATTR auto VKAPI_CALL vkAcquireNextImageKHR(
+        VkDevice const       device,
+        VkSwapchainKHR const swapchain,
+        uint64_t const       timeout,
+        VkSemaphore const    semaphore,
+        VkFence const        fence,
+        uint32_t* const      image_index
+    ) -> VkResult
+    {
+        return ltb::vlk::fail_or_forward< PFN_vkAcquireNextImageKHR >(
+            "vkAcquireNextImageKHR",
+            device,
+            swapchain,
+            timeout,
+            semaphore,
+            fence,
+            image_index
+        );
+    }
+
+    VKAPI_ATTR auto VKAPI_CALL vkQueueSubmit(
+        VkQueue const             queue,
+        uint32_t const            submit_count,
+        VkSubmitInfo const* const submits,
+        VkFence const             fence
+    ) -> VkResult
+    {
+        return ltb::vlk::fail_or_forward<
+            PFN_vkQueueSubmit >( "vkQueueSubmit", queue, submit_count, submits, fence );
+    }
+
+    VKAPI_ATTR auto VKAPI_CALL
+    vkQueuePresentKHR( VkQueue const queue, VkPresentInfoKHR const* const present_info ) -> VkResult
+    {
+        return ltb::vlk::fail_or_forward<
+            PFN_vkQueuePresentKHR >( "vkQueuePresentKHR", queue, present_info );
+    }
+
+    // Never fails. It only remembers each queue's device, so the queue functions above can
+    // find the real functions.
+    VKAPI_ATTR auto VKAPI_CALL vkGetDeviceQueue(
+        VkDevice const device,
+        uint32_t const queue_family_index,
+        uint32_t const queue_index,
+        VkQueue* const queue
+    ) -> void
+    {
+        auto const function = reinterpret_cast< PFN_vkGetDeviceQueue >(
+            ::vkGetDeviceProcAddr( device, "vkGetDeviceQueue" )
+        );
+        function( device, queue_family_index, queue_index, queue );
+        ltb::vlk::queue_devices( )[ *queue ] = device;
     }
 
 } // extern "C"
