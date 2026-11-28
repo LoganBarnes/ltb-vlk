@@ -13,37 +13,32 @@
 namespace ltb::vlk
 {
 
-PipelineLayout::PipelineLayout( Device& device )
-    : device_( device )
+PipelineLayout::PipelineLayout(
+    PipelineLayoutSettings   settings,
+    vk::UniquePipelineLayout pipeline_layout
+)
+    : settings_( std::move( settings ) )
+    , pipeline_layout_( std::move( pipeline_layout ) )
 {
 }
 
-auto PipelineLayout::initialize( PipelineLayoutSettings settings ) -> utils::Result< void >
+auto PipelineLayout::create( Device const& device, PipelineLayoutSettings settings )
+    -> utils::Result< PipelineLayout >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
 
     auto const pipeline_layout_info = vk::PipelineLayoutCreateInfo{ }
                                           .setSetLayouts( settings.descriptor_set_layouts )
                                           .setPushConstantRanges( settings.push_constant_ranges );
     VK_CHECK(
         auto pipeline_layout,
-        device_.get( ).createPipelineLayoutUnique( pipeline_layout_info )
+        device.get( ).createPipelineLayoutUnique( pipeline_layout_info )
     );
     spdlog::debug( "vk::createPipelineLayout()" );
 
-    settings_        = std::move( settings );
-    pipeline_layout_ = std::move( pipeline_layout );
-
-    return utils::success( );
-}
-
-auto PipelineLayout::is_initialized( ) const -> bool
-{
-    return nullptr != pipeline_layout_.get( );
+    return PipelineLayout{
+        std::move( settings ),
+        std::move( pipeline_layout ),
+    };
 }
 
 auto PipelineLayout::get( ) const -> vk::PipelineLayout const&

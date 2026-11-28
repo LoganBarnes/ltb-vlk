@@ -14,45 +14,31 @@
 namespace ltb::vlk
 {
 
-CommandPool::CommandPool( Device& device, PhysicalDevice& physical_device )
-    : device_( device )
-    , physical_device_( physical_device )
+CommandPool::CommandPool( CommandPoolSettings settings, vk::UniqueCommandPool command_pool )
+    : settings_( std::move( settings ) )
+    , command_pool_( std::move( command_pool ) )
 {
 }
 
-auto CommandPool::initialize( ) -> utils::Result< void >
+auto CommandPool::create( Device const& device, CommandPoolSettings const settings )
+    -> utils::Result< CommandPool >
 {
-    return this->initialize( settings_ );
-}
 
-auto CommandPool::initialize( CommandPoolSettings const settings ) -> utils::Result< void >
-{
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
-    LTB_CHECK_VALID( physical_device_.is_initialized( ) );
-
-    LTB_CHECK_VALID( physical_device_.queue_families( ).contains( settings.queue_type ) );
-    auto const queue_family_index = physical_device_.queue_families( ).at( settings.queue_type );
+    LTB_CHECK_VALID( device.physical_device( ).queue_families( ).contains( settings.queue_type ) );
+    auto const queue_family_index
+        = device.physical_device( ).queue_families( ).at( settings.queue_type );
 
     auto const command_pool_info = vk::CommandPoolCreateInfo{ }
                                        .setFlags( settings.flags )
                                        .setQueueFamilyIndex( queue_family_index );
 
-    VK_CHECK( auto command_pool, device_.get( ).createCommandPoolUnique( command_pool_info ) );
+    VK_CHECK( auto command_pool, device.get( ).createCommandPoolUnique( command_pool_info ) );
     spdlog::debug( "vk::createCommandPoolUnique()" );
 
-    settings_     = settings;
-    command_pool_ = std::move( command_pool );
-
-    return utils::success( );
-}
-
-auto CommandPool::is_initialized( ) const -> bool
-{
-    return nullptr != command_pool_.get( );
+    return CommandPool{
+        settings,
+        std::move( command_pool ),
+    };
 }
 
 auto CommandPool::get( ) const -> vk::CommandPool const&

@@ -35,16 +35,6 @@ cpmaddpackage(
 )
 cpmaddpackage(
   NAME
-  expected
-  GIT_TAG
-  b488633afd97b1c7f36c85b3032fe115e24e2524 # ltb branch
-  GITHUB_REPOSITORY
-  LoganBarnes/expected
-  OPTIONS
-  "EXPECTED_BUILD_TESTS OFF"
-)
-cpmaddpackage(
-  NAME
   GLFW
   GIT_REPOSITORY
   https://github.com/glfw/glfw.git

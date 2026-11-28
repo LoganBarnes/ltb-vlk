@@ -15,18 +15,18 @@ using FenceTest = HeadlessGpuTest;
 
 TEST_F( FenceTest, DefaultFenceStartsSignaled )
 {
-    auto fence = Fence{ gpu_.device( ) };
-    ASSERT_TRUE( fence.initialize( ).has_value( ) );
+    auto const fence = Fence::create( gpu( ).device( ) );
+    ASSERT_TRUE( fence.has_value( ) ) << fence.error( ).error_message( );
 
-    EXPECT_EQ( gpu_.device( ).get( ).getFenceStatus( fence.get( ) ), vk::Result::eSuccess );
+    EXPECT_EQ( gpu( ).device( ).get( ).getFenceStatus( fence->get( ) ), vk::Result::eSuccess );
 }
 
 TEST_F( FenceTest, FenceCreatedWithoutFlagsStartsUnsignaled )
 {
-    auto fence = Fence{ gpu_.device( ) };
-    ASSERT_TRUE( fence.initialize( FenceSettings{ .flags = { } } ).has_value( ) );
+    auto const fence = Fence::create( gpu( ).device( ), FenceSettings{ .flags = { } } );
+    ASSERT_TRUE( fence.has_value( ) ) << fence.error( ).error_message( );
 
-    EXPECT_EQ( gpu_.device( ).get( ).getFenceStatus( fence.get( ) ), vk::Result::eNotReady );
+    EXPECT_EQ( gpu( ).device( ).get( ).getFenceStatus( fence->get( ) ), vk::Result::eNotReady );
 }
 
 } // namespace

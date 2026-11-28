@@ -34,16 +34,24 @@ namespace
 
 auto run_display( ltb::ipc::ChannelAddress address ) -> ltb::utils::Result< void >
 {
-    auto glfw   = ltb::window::GlfwContext{ };
-    auto window = ltb::window::GlfwWindow{ glfw, { .title = "Shared Output Display" } };
-    auto app    = ltb::share::ShareDisplay{ glfw, window, { .address = std::move( address ) } };
+    LTB_CHECK( auto const glfw, ltb::window::GlfwContext::create( ) );
+    LTB_CHECK(
+        auto const window,
+        ltb::window::GlfwWindow::create( glfw, { .title = "Shared Output Display" } )
+    );
+
+    // The window stays where it is from here on: the display's GPU objects point to it.
+    LTB_CHECK(
+        auto app,
+        ltb::share::ShareDisplay::create( window, { .address = std::move( address ) } )
+    );
 
     return ltb::window::run_update_loop( glfw, window, app );
 }
 
 auto run_producer( ltb::share::ProducerSettings settings ) -> ltb::utils::Result< void >
 {
-    auto app = ltb::share::ShareProducer{ std::move( settings ) };
+    LTB_CHECK( auto app, ltb::share::ShareProducer::create( std::move( settings ) ) );
     return ltb::exec::run_update_loop( app );
 }
 

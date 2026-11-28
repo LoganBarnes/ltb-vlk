@@ -19,23 +19,22 @@ struct SemaphoreSettings
 class Semaphore
 {
 public:
-    explicit( false ) Semaphore( Device& device );
+    static auto create( Device const& device, SemaphoreSettings settings = { } )
+        -> utils::Result< Semaphore >;
 
-    auto initialize( ) -> utils::Result< void >;
-    auto initialize( SemaphoreSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    /// \brief For objects that only keep the device's handle.
+    static auto create( vk::Device device, SemaphoreSettings settings = { } )
+        -> utils::Result< Semaphore >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::Semaphore const&;
     auto get( ) -> vk::Semaphore&;
 
 private:
-    Device& device_;
+    Semaphore( SemaphoreSettings settings, vk::UniqueSemaphore semaphore );
 
-    SemaphoreSettings   settings_  = { };
-    vk::UniqueSemaphore semaphore_ = { };
+    SemaphoreSettings   settings_;
+    vk::UniqueSemaphore semaphore_;
 };
 
 } // namespace ltb::vlk

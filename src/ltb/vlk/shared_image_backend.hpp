@@ -33,15 +33,14 @@ auto external_memory_handle_type( ) -> vk::ExternalMemoryHandleTypeFlagBits;
 /// \brief Device extensions needed to export and import that handle type.
 auto external_memory_device_extensions( ) -> std::vector< char const* >;
 
-/// \brief Allocates `memory` from memory another device or process exported. `settings`
+/// \brief Allocates memory from memory another device or process exported. `settings`
 ///        has everything but the platform's import info. `handle` may be released (when
 ///        the import takes ownership of it) or left for the caller to close.
-auto import_memory( DeviceMemory& memory, DeviceMemorySettings settings, ipc::NativeHandle& handle )
-    -> utils::Result< void >;
+auto import_memory( Device const& device, DeviceMemorySettings settings, ipc::NativeHandle& handle )
+    -> utils::Result< DeviceMemory >;
 
 /// \brief A new handle to `memory`, which must have been allocated as exportable.
-auto export_memory( Device const& device, DeviceMemory const& memory )
-    -> utils::Result< ipc::NativeHandle >;
+auto export_memory( DeviceMemory const& memory ) -> utils::Result< ipc::NativeHandle >;
 
 } // namespace ltb::vlk::detail
 

@@ -144,7 +144,6 @@ target_link_libraries(
   $<$<BOOL:${LTB_VLK_BUILD_GUI}>:imgui::imgui>
   # Utils
   Threads::Threads
-  tl::expected
   magic_enum::magic_enum
   spdlog::spdlog
   cxxopts::cxxopts

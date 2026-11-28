@@ -25,37 +25,42 @@ struct LinesPipeline2Settings
 class LinesPipeline2
 {
 public:
-    LinesPipeline2( objs::VulkanGpu& gpu, objs::VulkanPresentation& presentation );
+    static auto create(
+        objs::VulkanGpu const&          gpu,
+        objs::VulkanPresentation const& presentation,
+        LinesPipeline2Settings const&   settings
+    ) -> utils::Result< LinesPipeline2 >;
 
-    auto initialize( LinesPipeline2Settings const& settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
-
-    auto
-    initialize_mesh( SimpleMesh2 const& mesh, CommandPool& command_pool, vk::Queue const& queue )
-        -> utils::Result< SimpleMeshUniforms* >;
+    /// \brief Uploads a mesh to the GPU so `draw()` renders it. The returned uniforms stay
+    ///        valid (and can be changed) until `clear_meshes()` or this object is destroyed.
+    auto add_mesh(
+        objs::VulkanGpu const& gpu,
+        SimpleMesh2 const&     mesh,
+        CommandPool const&     command_pool,
+        vk::Queue const&       queue
+    ) -> utils::Result< SimpleMeshUniforms* >;
 
     // Waits for the GPU to be idle, then destroys all meshes previously added via
-    // `initialize_mesh()` so new ones can be added in their place.
+    // `add_mesh()` so new ones can be added in their place.
     auto clear_meshes( ) -> utils::Result< void >;
 
     auto draw( objs::FrameInfo const& frame ) -> utils::Result< void >;
 
 private:
-    objs::VulkanGpu&          gpu_;
-    objs::VulkanPresentation& presentation_;
-
-    objs::VulkanGraphicsPipeline pipeline_ = { gpu_, presentation_ };
-
-    bool initialized_ = false;
-
     using MeshAndUniforms = MeshData< SimpleMeshUniforms >;
 
-    std::list< MeshAndUniforms > mesh_data_ = { };
+    LinesPipeline2( vk::Device device, objs::VulkanGraphicsPipeline pipeline );
 
     auto draw_mesh( MeshAndUniforms const& mesh_data, objs::FrameInfo const& frame )
         -> utils::Result< void >;
+
+    /// \brief The device everything here was created from (not owned).
+    vk::Device device_;
+
+    objs::VulkanGraphicsPipeline pipeline_;
+
+    // A list, so the uniforms `add_mesh()` hands out stay where they are.
+    std::list< MeshAndUniforms > mesh_data_ = { };
 };
 
 } // namespace ltb::vlk::dd

@@ -10,60 +10,35 @@
 namespace ltb::vlk::objs
 {
 
-VulkanImage::VulkanImage( VulkanGpu& gpu )
-    : gpu_( gpu )
+VulkanImage::VulkanImage( Image image, DeviceMemory memory )
+    : image_( std::move( image ) )
+    , memory_( std::move( memory ) )
 {
 }
 
-auto VulkanImage::initialize( VulkanImageSettings settings ) -> utils::Result< void >
+auto VulkanImage::create( VulkanGpu const& gpu, VulkanImageSettings settings )
+    -> utils::Result< VulkanImage >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( gpu_.is_initialized( ) );
+    auto const& device = gpu.device( );
 
-    // Undo any partial initialization on failure so initialize() can be retried.
-    auto const initialize_resources = [ this, &settings ]( ) -> utils::Result< void > {
-        LTB_CHECK( image_.initialize( std::move( settings.image ) ) );
+    LTB_CHECK( auto image, Image::create( device, std::move( settings.image ) ) );
 
-        LTB_CHECK(
-            auto const memory_range,
-            initialize_memory_chunk(
-                memory_,
-                gpu_.physical_device( ),
-                image_.memory_requirements( ),
-                settings.memory_properties
-            )
-        );
+    LTB_CHECK(
+        auto chunk,
+        allocate_memory_chunk(
+            device,
+            { image.memory_requirements( ) },
+            settings.memory_properties
+        )
+    );
 
-        VK_CHECK( gpu_.device( )
-                      .get( )
-                      .bindImageMemory( image_.get( ), memory_.get( ), memory_range.offset ) );
+    VK_CHECK( device.get( ).bindImageMemory(
+        image.get( ),
+        chunk.memory.get( ),
+        chunk.layout.ranges.front( ).offset
+    ) );
 
-        return utils::success( );
-    };
-    if ( auto result = initialize_resources( ); !result )
-    {
-        this->reset( );
-        return result;
-    }
-
-    initialized_ = true;
-
-    return utils::success( );
-}
-
-auto VulkanImage::is_initialized( ) const -> bool
-{
-    return initialized_;
-}
-
-auto VulkanImage::reset( ) -> void
-{
-    memory_.reset( );
-    image_.reset( );
-    initialized_ = false;
+    return VulkanImage{ std::move( image ), std::move( chunk.memory ) };
 }
 
 auto VulkanImage::image( ) const -> Image const&

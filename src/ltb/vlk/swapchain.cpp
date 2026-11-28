@@ -21,43 +21,35 @@ namespace ltb::vlk
 {
 
 Swapchain::Swapchain(
-    Instance&       instance,
-    Surface&        surface,
-    PhysicalDevice& physical_device,
-    Device&         device
+    SwapchainSettings        settings,
+    vk::UniqueSwapchainKHR   swapchain,
+    uint32 const             min_image_count,
+    std::vector< vk::Image > images,
+    vk::Format const         image_format
 )
-    : instance_( instance )
-    , surface_( surface )
-    , physical_device_( physical_device )
-    , device_( device )
+    : settings_( std::move( settings ) )
+    , swapchain_( std::move( swapchain ) )
+    , min_image_count_( min_image_count )
+    , images_( std::move( images ) )
+    , image_format_( image_format )
 {
 }
 
-auto Swapchain::initialize( SwapchainSettings settings ) -> utils::Result< void >
+auto Swapchain::create(
+    Device const&          device,
+    Surface const&         surface,
+    SwapchainSettings      settings,
+    Swapchain const* const old
+) -> utils::Result< Swapchain >
 {
-    return initialize( std::move( settings ), Reinitialize::OnlyIfNotInitialized );
-}
+    auto const& physical_device = device.physical_device( );
 
-auto Swapchain::initialize( SwapchainSettings settings, Reinitialize const reinitialize )
-    -> utils::Result< void >
-{
-    if ( this->is_initialized( ) && ( Reinitialize::OnlyIfNotInitialized == reinitialize ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( instance_.is_initialized( ) );
-    LTB_CHECK_VALID( surface_.is_initialized( ) );
-    LTB_CHECK_VALID( physical_device_.is_initialized( ) );
-    LTB_CHECK_VALID( device_.is_initialized( ) );
-
-    // Members are only updated once everything succeeds, so on failure the current
-    // swapchain (if any) and its images stay valid.
     LTB_CHECK_VALID( 0U != settings.extent.width );
     LTB_CHECK_VALID( 0U != settings.extent.height );
 
     VK_CHECK(
         auto const surface_formats,
-        physical_device_.get( ).getSurfaceFormatsKHR( surface_.get( ) )
+        physical_device.get( ).getSurfaceFormatsKHR( surface.get( ) )
     );
     LTB_CHECK(
         auto const surface_format,
@@ -66,9 +58,9 @@ auto Swapchain::initialize( SwapchainSettings settings, Reinitialize const reini
 
     VK_CHECK(
         auto surface_present_modes,
-        physical_device_.get( ).getSurfacePresentModesKHR( surface_.get( ) )
+        physical_device.get( ).getSurfacePresentModesKHR( surface.get( ) )
     );
-    if ( !device_.fifo_latest_ready_enabled( ) )
+    if ( !device.fifo_latest_ready_enabled( ) )
     {
         // The surface may report this mode, but it's only valid if the device feature is on.
         std::erase( surface_present_modes, vk::PresentModeKHR::eFifoLatestReady );
@@ -81,7 +73,7 @@ auto Swapchain::initialize( SwapchainSettings settings, Reinitialize const reini
 
     VK_CHECK(
         auto const surface_capabilities,
-        physical_device_.get( ).getSurfaceCapabilitiesKHR( surface_.get( ) )
+        physical_device.get( ).getSurfaceCapabilitiesKHR( surface.get( ) )
     );
     settings.extent = vk::Extent2D{
         std::clamp(
@@ -107,11 +99,11 @@ auto Swapchain::initialize( SwapchainSettings settings, Reinitialize const reini
     }
     spdlog::info( "Min Image Count: {}", min_image_count );
 
-    auto const queue_families = physical_device_.queue_families( );
+    auto const queue_families = physical_device.queue_families( );
     LTB_CHECK_VALID( queue_families.contains( vlk::QueueType::Surface ) );
 
     auto image_sharing_mode = vk::SharingMode::eExclusive;
-    if ( physical_device_.unique_queue_families( ).size( ) > 1U )
+    if ( physical_device.unique_queue_families( ).size( ) > 1U )
     {
         image_sharing_mode = vk::SharingMode::eConcurrent;
     }
@@ -119,42 +111,38 @@ auto Swapchain::initialize( SwapchainSettings settings, Reinitialize const reini
 
     // Indices must be unique and are only used for concurrent sharing.
     auto const queue_family_indices
-        = physical_device_.unique_queue_families( ) | std::ranges::to< std::vector >( );
+        = physical_device.unique_queue_families( ) | std::ranges::to< std::vector >( );
 
-    auto const create_info = vk::SwapchainCreateInfoKHR{ }
-                                 .setSurface( surface_.get( ) )
-                                 .setImageArrayLayers( 1U )
-                                 .setImageUsage( settings.image_usage )
-                                 .setCompositeAlpha( vk::CompositeAlphaFlagBitsKHR::eOpaque )
-                                 .setClipped( true )
-                                 .setImageFormat( surface_format.format )
-                                 .setImageColorSpace( surface_format.colorSpace )
-                                 .setPresentMode( present_mode )
-                                 .setMinImageCount( min_image_count )
-                                 .setImageExtent( settings.extent )
-                                 .setPreTransform( surface_capabilities.currentTransform )
-                                 .setImageSharingMode( image_sharing_mode )
-                                 .setQueueFamilyIndices( queue_family_indices )
-                                 .setOldSwapchain( swapchain_.get( ) );
+    auto const create_info
+        = vk::SwapchainCreateInfoKHR{ }
+              .setSurface( surface.get( ) )
+              .setImageArrayLayers( 1U )
+              .setImageUsage( settings.image_usage )
+              .setCompositeAlpha( vk::CompositeAlphaFlagBitsKHR::eOpaque )
+              .setClipped( true )
+              .setImageFormat( surface_format.format )
+              .setImageColorSpace( surface_format.colorSpace )
+              .setPresentMode( present_mode )
+              .setMinImageCount( min_image_count )
+              .setImageExtent( settings.extent )
+              .setPreTransform( surface_capabilities.currentTransform )
+              .setImageSharingMode( image_sharing_mode )
+              .setQueueFamilyIndices( queue_family_indices )
+              .setOldSwapchain( ( nullptr != old ) ? old->get( ) : vk::SwapchainKHR{ } );
 
-    VK_CHECK( auto swapchain, device_.get( ).createSwapchainKHRUnique( create_info ) );
+    VK_CHECK( auto swapchain, device.get( ).createSwapchainKHRUnique( create_info ) );
     spdlog::debug( "vk::createSwapchainKHRUnique()" );
 
-    VK_CHECK( auto images, device_.get( ).getSwapchainImagesKHR( swapchain.get( ) ) );
+    VK_CHECK( auto images, device.get( ).getSwapchainImagesKHR( swapchain.get( ) ) );
     spdlog::debug( "vk::getSwapchainImagesKHR()" );
 
-    settings_        = std::move( settings );
-    swapchain_       = std::move( swapchain );
-    min_image_count_ = min_image_count;
-    images_          = std::move( images );
-    image_format_    = surface_format.format;
-
-    return utils::success( );
-}
-
-auto Swapchain::is_initialized( ) const -> bool
-{
-    return nullptr != swapchain_.get( );
+    return Swapchain{
+        std::move( settings ),
+        std::move( swapchain ),
+        min_image_count,
+        std::move( images ),
+        surface_format.format,
+    };
 }
 
 auto Swapchain::get( ) const -> vk::SwapchainKHR const&

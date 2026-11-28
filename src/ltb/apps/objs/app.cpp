@@ -60,41 +60,149 @@ auto update_camera_uniforms( vk::Extent2D const& extent )
     };
 }
 
+/// \brief One range per frame in flight, each holding the camera's matrices.
+auto create_camera_ubo( vlk::objs::VulkanGpu const& gpu )
+    -> utils::Result< vlk::objs::VulkanBuffer >
+{
+    // Each frame's range is bound with its own descriptor offset, which must be aligned.
+    auto const ubo_alignment
+        = gpu.physical_device( ).properties( ).limits.minUniformBufferOffsetAlignment;
+
+    auto camera_buffer_layout = vlk::MemoryLayout{ };
+    vlk::append_memory_size_n(
+        camera_buffer_layout,
+        { sizeof( cam::CameraRenderParams ), ubo_alignment },
+        exec::max_frames_in_flight
+    );
+
+    return vlk::objs::VulkanBuffer::create(
+        gpu,
+        {
+            .layout       = std::move( camera_buffer_layout ),
+            .buffer_usage = vk::BufferUsageFlagBits::eUniformBuffer,
+            .memory_properties
+            = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent,
+            .store_mapped_value = true,
+        }
+    );
+}
+
+/// \brief Writes the camera for a window of size `extent` to every frame's range.
+auto set_camera_buffers( vlk::objs::VulkanBuffer const& camera_ubo, vk::Extent2D const& extent )
+    -> utils::Result< void >
+{
+    auto const ubo = update_camera_uniforms( extent );
+
+    for ( auto const& memory_range : camera_ubo.layout( ).ranges )
+    {
+        auto* dst_data = camera_ubo.mapped_data( ) + memory_range.offset;
+        LTB_CHECK_VALID( memory_range.size >= sizeof( ubo ) );
+        LTB_CHECK_VALID( std::memcpy( dst_data, &ubo, sizeof( ubo ) ) == dst_data );
+    }
+
+    return utils::success( );
+}
+
+auto square_mesh( float32 const z ) -> ObjsAppPipeline::TriangleMesh
+{
+    return {
+        .positions = {
+            { -0.5F, -0.5F, z },
+            { +0.5F, -0.5F, z },
+            { +0.5F, +0.5F, z },
+            { -0.5F, +0.5F, z },
+        },
+        .colors = {
+            { 1.0F, 0.0F, 0.0F },
+            { 0.0F, 1.0F, 0.0F },
+            { 0.0F, 0.0F, 1.0F },
+            { 1.0F, 1.0F, 1.0F },
+        },
+        .indices = { 0U, 1U, 2U, 2U, 3U, 0U },
+    };
+}
+
 } // namespace
 
-ObjsApp::ObjsApp( window::GlfwContext& glfw_context, window::GlfwWindow& glfw_window )
-    : glfw_context_( glfw_context )
-    , glfw_window_( glfw_window )
+ObjsApp::ObjsApp(
+    vlk::objs::VulkanGpu                      gpu,
+    vk::Queue const                           graphics_queue,
+    vk::Queue const                           present_queue,
+    vlk::objs::VulkanPresentation             presentation,
+    vlk::objs::VulkanBuffer                   camera_ubo,
+    ObjsAppPipeline                           graphics,
+    vlk::objs::VulkanCommandAndSync           cmd_and_sync,
+    ObjsAppPipeline::MeshPushConstants* const top_model_uniforms,
+    ObjsAppPipeline::MeshPushConstants* const bottom_model_uniforms
+)
+    : gpu_( std::move( gpu ) )
+    , graphics_queue_( graphics_queue )
+    , present_queue_( present_queue )
+    , presentation_( std::move( presentation ) )
+    , camera_ubo_( std::move( camera_ubo ) )
+    , graphics_( std::move( graphics ) )
+    , cmd_and_sync_( std::move( cmd_and_sync ) )
+    , top_model_uniforms_( top_model_uniforms )
+    , bottom_model_uniforms_( bottom_model_uniforms )
 {
 }
 
-auto ObjsApp::initialize( ) -> utils::Result< exec::UpdateLoopStatus >
+auto ObjsApp::create( window::Window const& window ) -> utils::Result< ObjsApp >
 {
-    if ( this->is_initialized( ) )
-    {
-        return exec::UpdateLoopStatus{ };
-    }
-    LTB_CHECK_VALID( glfw_context_.is_initialized( ) );
-    LTB_CHECK_VALID( glfw_window_.is_initialized( ) );
+    LTB_CHECK( auto gpu, vlk::objs::VulkanGpu::create( window ) );
 
-    LTB_CHECK( this->initialize_gpu_presentation( )
-                   .and_then( &ObjsApp::initialize_camera_buffers )
-                   .and_then( &ObjsApp::initialize_graphics )
-                   .and_then( &ObjsApp::initialize_command_and_sync )
-                   .and_then( &ObjsApp::set_camera_buffers )
-                   .and_then( &ObjsApp::initialize_vertex_buffer ) );
+    auto const& queues = gpu.device( ).queues( );
+    LTB_CHECK_VALID( queues.contains( vlk::QueueType::Graphics ) );
+    LTB_CHECK_VALID( queues.contains( vlk::QueueType::Surface ) );
+    auto const graphics_queue = queues.at( vlk::QueueType::Graphics );
+    auto const present_queue  = queues.at( vlk::QueueType::Surface );
 
-    LTB_CHECK_VALID( graphics_queue_ );
-    LTB_CHECK_VALID( present_queue_ );
+    LTB_CHECK( auto presentation, vlk::objs::VulkanPresentation::create( gpu ) );
 
-    initialized_ = true;
+    LTB_CHECK( auto camera_ubo, create_camera_ubo( gpu ) );
+    LTB_CHECK( set_camera_buffers( camera_ubo, presentation.swapchain( ).settings( ).extent ) );
 
-    return exec::UpdateLoopStatus{ };
-}
+    LTB_CHECK(
+        auto graphics,
+        ObjsAppPipeline::create(
+            gpu,
+            presentation,
+            { .frame_count = exec::max_frames_in_flight, .camera_ubo = camera_ubo }
+        )
+    );
 
-auto ObjsApp::is_initialized( ) const -> bool
-{
-    return initialized_;
+    LTB_CHECK(
+        auto cmd_and_sync,
+        vlk::objs::VulkanCommandAndSync::create(
+            gpu,
+            {
+                .frame_count = exec::max_frames_in_flight,
+                .image_count = static_cast< uint32 >( presentation.swapchain( ).images( ).size( ) ),
+                .command_pool = { .queue_type = vlk::QueueType::Graphics },
+            }
+        )
+    );
+
+    LTB_CHECK(
+        auto* const top_model_uniforms,
+        graphics.add_mesh( gpu, square_mesh( +0.0F ), cmd_and_sync.command_pool( ), graphics_queue )
+    );
+    LTB_CHECK(
+        auto* const bottom_model_uniforms,
+        graphics.add_mesh( gpu, square_mesh( -0.5F ), cmd_and_sync.command_pool( ), graphics_queue )
+    );
+
+    return ObjsApp{
+        std::move( gpu ),
+        graphics_queue,
+        present_queue,
+        std::move( presentation ),
+        std::move( camera_ubo ),
+        std::move( graphics ),
+        std::move( cmd_and_sync ),
+        top_model_uniforms,
+        bottom_model_uniforms,
+    };
 }
 
 auto ObjsApp::fixed_step_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests
@@ -130,8 +238,8 @@ auto ObjsApp::rebuild_presentation( vlk::objs::Rebuild const rebuild ) -> utils:
 {
     VK_CHECK( gpu_.device( ).get( ).waitIdle( ) );
 
-    LTB_CHECK( presentation_.rebuild( { .rebuild = rebuild } ) );
-    LTB_CHECK( this->set_camera_buffers( ) );
+    LTB_CHECK( presentation_.rebuild( gpu_, { .rebuild = rebuild } ) );
+    LTB_CHECK( set_camera_buffers( camera_ubo_, presentation_.swapchain( ).settings( ).extent ) );
 
     return utils::success( );
 }
@@ -141,130 +249,6 @@ auto ObjsApp::clean_up( ) -> utils::Result< void >
     VK_CHECK( gpu_.device( ).get( ).waitIdle( ) );
 
     return utils::success( );
-}
-
-auto ObjsApp::initialize_gpu_presentation( ) -> utils::Result< ObjsApp* >
-{
-    LTB_CHECK( gpu_.initialize( { } ) );
-
-    LTB_CHECK_VALID( gpu_.device( ).queues( ).contains( vlk::QueueType::Graphics ) );
-    graphics_queue_ = gpu_.device( ).queues( ).at( vlk::QueueType::Graphics );
-
-    LTB_CHECK_VALID( gpu_.device( ).queues( ).contains( vlk::QueueType::Surface ) );
-    present_queue_ = gpu_.device( ).queues( ).at( vlk::QueueType::Surface );
-
-    LTB_CHECK( presentation_.initialize( { } ) );
-
-    return this;
-}
-
-auto ObjsApp::initialize_camera_buffers( ) -> utils::Result< ObjsApp* >
-{
-    // Each frame's range is bound with its own descriptor offset, which must be aligned.
-    auto const ubo_alignment
-        = gpu_.physical_device( ).properties( ).limits.minUniformBufferOffsetAlignment;
-
-    auto camera_buffer_layout = vlk::MemoryLayout{ };
-    vlk::append_memory_size_n(
-        camera_buffer_layout,
-        { sizeof( cam::CameraRenderParams ), ubo_alignment },
-        exec::max_frames_in_flight
-    );
-
-    LTB_CHECK( camera_ubo_.initialize( {
-        .layout       = std::move( camera_buffer_layout ),
-        .buffer_usage = vk::BufferUsageFlagBits::eUniformBuffer,
-        .memory_properties
-        = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent,
-        .store_mapped_value = true,
-    } ) );
-
-    return this;
-}
-
-auto ObjsApp::initialize_graphics( ) -> utils::Result< ObjsApp* >
-{
-    LTB_CHECK( graphics_.initialize( {
-        .frame_count = exec::max_frames_in_flight,
-        .camera_ubo  = camera_ubo_,
-    } ) );
-
-    return this;
-}
-
-auto ObjsApp::initialize_command_and_sync( ) -> utils::Result< ObjsApp* >
-{
-    LTB_CHECK( cmd_and_sync_.initialize( {
-        .frame_count  = exec::max_frames_in_flight,
-        .image_count  = static_cast< uint32 >( presentation_.swapchain( ).images( ).size( ) ),
-        .command_pool = {
-            .queue_type = vlk::QueueType::Graphics,
-        },
-    } ) );
-
-    return this;
-}
-
-auto ObjsApp::set_camera_buffers( ) -> utils::Result< ObjsApp* >
-{
-    auto const ubo = update_camera_uniforms( presentation_.swapchain( ).settings( ).extent );
-
-    for ( auto frame_index = 0U; frame_index < exec::max_frames_in_flight; ++frame_index )
-    {
-        LTB_CHECK_VALID( frame_index < camera_ubo_.layout( ).ranges.size( ) );
-        auto const& memory_range = camera_ubo_.layout( ).ranges[ frame_index ];
-
-        auto* dst_data = camera_ubo_.mapped_data( ) + memory_range.offset;
-        LTB_CHECK_VALID( memory_range.size >= sizeof( ubo ) );
-        LTB_CHECK_VALID( std::memcpy( dst_data, &ubo, sizeof( ubo ) ) == dst_data );
-    }
-
-    return this;
-}
-
-auto ObjsApp::initialize_vertex_buffer( ) -> utils::Result< ObjsApp* >
-{
-    LTB_CHECK_VALID( graphics_queue_ );
-
-    auto const vertex_colors = std::vector< ObjsAppPipeline::VertexColor >{
-        { 1.0F, 0.0F, 0.0F },
-        { 0.0F, 1.0F, 0.0F },
-        { 0.0F, 0.0F, 1.0F },
-        { 1.0F, 1.0F, 1.0F },
-    };
-
-    auto const top_mesh = ObjsAppPipeline::TriangleMesh{
-        .positions{
-            { -0.5F, -0.5F, +0.0F },
-            { +0.5F, -0.5F, +0.0F },
-            { +0.5F, +0.5F, +0.0F },
-            { -0.5F, +0.5F, +0.0F },
-        },
-        .colors  = vertex_colors,
-        .indices = { 0U, 1U, 2U, 2U, 3U, 0U },
-    };
-
-    auto const bottom_mesh = ObjsAppPipeline::TriangleMesh{
-        .positions = std::vector< ObjsAppPipeline::VertexPosition >{
-            { -0.5F, -0.5F, -0.5F },
-            { +0.5F, -0.5F, -0.5F },
-            { +0.5F, +0.5F, -0.5F },
-            { -0.5F, +0.5F, -0.5F },
-        },
-        .colors =  vertex_colors,
-        .indices = { 0U, 1U, 2U, 2U, 3U, 0U },
-    };
-
-    LTB_CHECK(
-        top_model_uniforms_,
-        graphics_.initialize_mesh( top_mesh, cmd_and_sync_.command_pool( ), graphics_queue_ )
-    );
-    LTB_CHECK(
-        bottom_model_uniforms_,
-        graphics_.initialize_mesh( bottom_mesh, cmd_and_sync_.command_pool( ), graphics_queue_ )
-    );
-
-    return this;
 }
 
 auto ObjsApp::render( ) -> utils::Result< void >

@@ -66,10 +66,13 @@ auto check_settings( SharedImageSettings const& settings ) -> utils::Result< voi
     return utils::success( );
 }
 
-/// \brief Creates `image` backed by `surface`, or by a new IOSurface if it's null. Either
+/// \brief Creates an image backed by `surface`, or by a new IOSurface if it's null. Either
 ///        way the image keeps its own reference to the surface.
-auto create_image( Image& image, SharedImageSettings const& settings, IOSurfaceRef const surface )
-    -> utils::Result< void >
+auto create_image(
+    Device const&              device,
+    SharedImageSettings const& settings,
+    IOSurfaceRef const         surface
+) -> utils::Result< Image >
 {
     auto const import_info = vk::ImportMetalIOSurfaceInfoEXT{ }.setIoSurface( surface );
 
@@ -79,18 +82,20 @@ auto create_image( Image& image, SharedImageSettings const& settings, IOSurfaceR
               .setPNext( &import_info )
               .setExportObjectType( vk::ExportMetalObjectTypeFlagBitsEXT::eMetalIosurface );
 
-    return image.initialize( {
-        .extent = { settings.extent.width, settings.extent.height, 1U },
-        .format = settings.format,
-        .usage  = settings.usage,
-        .p_next = &export_info,
-    } );
+    return Image::create(
+        device,
+        {
+            .extent = { settings.extent.width, settings.extent.height, 1U },
+            .format = settings.format,
+            .usage  = settings.usage,
+            .p_next = &export_info,
+        }
+    );
 }
 
 /// \brief Allocates and binds memory for the image, as Vulkan requires. Its contents are in
 ///        the IOSurface, not this memory.
-auto bind_memory( Device& device, Image const& image, DeviceMemory& memory )
-    -> utils::Result< SharedImageInfo >
+auto bind_memory( Device const& device, Image const& image ) -> utils::Result< DeviceMemory >
 {
     auto const requirements = image.memory_requirements( );
     LTB_CHECK(
@@ -98,32 +103,37 @@ auto bind_memory( Device& device, Image const& image, DeviceMemory& memory )
         device.physical_device( )
             .find_memory_type_index( { requirements }, vk::MemoryPropertyFlagBits::eDeviceLocal )
     );
-    LTB_CHECK( memory.initialize( {
-        .allocation_size   = requirements.size,
-        .memory_type_index = memory_type_index,
-        .dedicated_image   = image.get( ),
-    } ) );
+
+    LTB_CHECK(
+        auto memory,
+        DeviceMemory::create(
+            device,
+            {
+                .allocation_size   = requirements.size,
+                .memory_type_index = memory_type_index,
+                .dedicated_image   = image.get( ),
+            }
+        )
+    );
+
     VK_CHECK( device.get( ).bindImageMemory( image.get( ), memory.get( ), 0U ) );
 
-    return SharedImageInfo{
-        .memory_type_index = memory_type_index,
-        .allocation_size   = requirements.size,
-    };
+    return memory;
 }
 
 /// \brief The IOSurface backing an image created by `create_image`. Not retained.
-auto backing_surface( Device const& device, Image const& image ) -> utils::Result< IOSurfaceRef >
+auto backing_surface( vk::Device const device, Image const& image ) -> utils::Result< IOSurfaceRef >
 {
     // An extension function, so it isn't exported by the Vulkan loader and must be looked up.
     auto const export_metal_objects = reinterpret_cast< PFN_vkExportMetalObjectsEXT >(
-        device.get( ).getProcAddr( "vkExportMetalObjectsEXT" )
+        device.getProcAddr( "vkExportMetalObjectsEXT" )
     );
     LTB_CHECK_VALID( export_metal_objects, "VK_EXT_metal_objects isn't enabled on the device" );
 
     auto surface_info = vk::ExportMetalIOSurfaceInfoEXT{ }.setImage( image.get( ) );
     auto objects_info = vk::ExportMetalObjectsInfoEXT{ }.setPNext( &surface_info );
     export_metal_objects(
-        device.get( ),
+        device,
         reinterpret_cast< VkExportMetalObjectsInfoEXT* >( &objects_info )
     );
 
@@ -138,47 +148,38 @@ auto shared_image_device_extensions( ) -> std::vector< char const* >
     return { VK_EXT_METAL_OBJECTS_EXTENSION_NAME };
 }
 
-SharedImage::SharedImage( Device& device )
-    : device_( device )
+SharedImage::SharedImage( Image image, DeviceMemory memory, SharedImageInfo const info )
+    : image_( std::move( image ) )
+    , memory_( std::move( memory ) )
+    , info_( info )
 {
 }
 
-auto SharedImage::create( SharedImageSettings settings ) -> utils::Result< void >
+auto SharedImage::create( Device const& device, SharedImageSettings const settings )
+    -> utils::Result< SharedImage >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
     LTB_CHECK( check_settings( settings ) );
 
-    // Undo any partial initialization on failure so create() can be retried.
-    auto const create_resources = [ this, &settings ]( ) -> utils::Result< void > {
-        LTB_CHECK( create_image( image_, settings, nullptr ) );
-        LTB_CHECK( auto info, bind_memory( device_, image_, memory_ ) );
+    LTB_CHECK( auto image, create_image( device, settings, nullptr ) );
+    LTB_CHECK( auto memory, bind_memory( device, image ) );
 
-        // Fail now, rather than in export_handle(), if MoltenVK didn't make a surface.
-        LTB_CHECK( backing_surface( device_, image_ ) );
+    // Fail now, rather than in export_handle(), if MoltenVK didn't make a surface.
+    LTB_CHECK( backing_surface( device.get( ), image ) );
 
-        info.settings = settings;
-        info_         = info;
-        return utils::success( );
+    auto const info = SharedImageInfo{
+        .settings          = settings,
+        .memory_type_index = memory.settings( ).memory_type_index,
+        .allocation_size   = memory.settings( ).allocation_size,
     };
-
-    if ( auto result = create_resources( ); !result )
-    {
-        this->reset( );
-        return result;
-    }
-    initialized_ = true;
-    return utils::success( );
+    return SharedImage{ std::move( image ), std::move( memory ), info };
 }
 
-auto SharedImage::import( SharedImageInfo const& info, ipc::NativeHandle handle )
-    -> utils::Result< void >
+auto SharedImage::import(
+    Device const&          device,
+    SharedImageInfo const& info,
+    ipc::NativeHandle      handle
+) -> utils::Result< SharedImage >
 {
-    LTB_CHECK_VALID( !this->is_initialized( ), "already holds an image" );
-    LTB_CHECK_VALID( device_.is_initialized( ) );
     LTB_CHECK_VALID( handle.is_valid( ) );
     LTB_CHECK( check_settings( info.settings ) );
 
@@ -192,35 +193,19 @@ auto SharedImage::import( SharedImageInfo const& info, ipc::NativeHandle handle 
         "the shared surface's size doesn't match the image settings"
     );
 
-    auto const import_resources = [ this, &info, &surface ]( ) -> utils::Result< void > {
-        LTB_CHECK( create_image( image_, info.settings, surface.get( ) ) );
-        LTB_CHECK( bind_memory( device_, image_, memory_ ) );
-        info_ = info;
-        return utils::success( );
-    };
+    LTB_CHECK( auto image, create_image( device, info.settings, surface.get( ) ) );
+    LTB_CHECK( auto memory, bind_memory( device, image ) );
 
-    if ( auto result = import_resources( ); !result )
-    {
-        this->reset( );
-        return result;
-    }
-    initialized_ = true;
-    return utils::success( );
+    return SharedImage{ std::move( image ), std::move( memory ), info };
 }
 
 auto SharedImage::export_handle( ) const -> utils::Result< ipc::NativeHandle >
 {
-    LTB_CHECK_VALID( this->is_initialized( ) );
-    LTB_CHECK( auto const surface, backing_surface( device_, image_ ) );
+    LTB_CHECK( auto const surface, backing_surface( memory_.device( ), image_ ) );
 
     auto handle = ipc::NativeHandle{ ::IOSurfaceCreateMachPort( surface ) };
     LTB_CHECK_VALID( handle.is_valid( ), "IOSurfaceCreateMachPort failed" );
     return handle;
-}
-
-auto SharedImage::is_initialized( ) const -> bool
-{
-    return initialized_;
 }
 
 auto SharedImage::info( ) const -> SharedImageInfo const&
@@ -236,14 +221,6 @@ auto SharedImage::image( ) const -> Image const&
 auto SharedImage::image( ) -> Image&
 {
     return image_;
-}
-
-auto SharedImage::reset( ) -> void
-{
-    memory_.reset( );
-    image_.reset( );
-    info_        = { };
-    initialized_ = false;
 }
 
 } // namespace ltb::vlk

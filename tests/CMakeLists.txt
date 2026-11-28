@@ -56,3 +56,39 @@ endfunction()
 
 ltb_vlk_add_test_suite(unit unit)
 ltb_vlk_add_test_suite(gpu gpu)
+
+# `utils::Result` has to be used. Ignoring one is a warning, so this is only a compile
+# error (and only checked) when warnings are errors.
+if (LTB_VLK_USE_STRICT_FLAGS)
+  add_executable(
+    ltb_vlk_ignored_result
+    EXCLUDE_FROM_ALL
+    ${CMAKE_CURRENT_LIST_DIR}/compile_fail/ignored_result.cpp
+  )
+  target_link_libraries(
+    ltb_vlk_ignored_result
+    PRIVATE
+    LtbVlk::LtbVlk
+    LtbVlk::warnings
+  )
+  add_test(
+    NAME
+    ResultTests.IgnoredResultDoesNotCompile
+    COMMAND
+    ${CMAKE_COMMAND}
+    --build
+    ${CMAKE_BINARY_DIR}
+    --target
+    ltb_vlk_ignored_result
+  )
+  set_tests_properties(
+    ResultTests.IgnoredResultDoesNotCompile
+    PROPERTIES
+    LABELS
+    unit
+    # The build has to fail, and because of the ignored result (GCC and Clang name the
+    # attribute, MSVC reports C4834 or C4858).
+    PASS_REGULAR_EXPRESSION
+    "error:[^\n]*nodiscard;C4834;C4858"
+  )
+endif ()

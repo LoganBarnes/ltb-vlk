@@ -16,20 +16,19 @@
 namespace ltb::vlk::dd
 {
 
-LinesPipeline2::LinesPipeline2( objs::VulkanGpu& gpu, objs::VulkanPresentation& presentation )
-    : gpu_( gpu )
-    , presentation_( presentation )
+LinesPipeline2::LinesPipeline2( vk::Device const device, objs::VulkanGraphicsPipeline pipeline )
+    : device_( device )
+    , pipeline_( std::move( pipeline ) )
 {
 }
 
-auto LinesPipeline2::initialize( LinesPipeline2Settings const& settings ) -> utils::Result< void >
+auto LinesPipeline2::create(
+    objs::VulkanGpu const&          gpu,
+    objs::VulkanPresentation const& presentation,
+    LinesPipeline2Settings const&   settings
+) -> utils::Result< LinesPipeline2 >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
     LTB_CHECK_VALID( settings.frame_count > 0U );
-    LTB_CHECK_VALID( settings.camera_ubo.is_initialized( ) );
 
     auto shader_modules = std::vector< ShaderModuleSettings >{
         {
@@ -76,21 +75,27 @@ auto LinesPipeline2::initialize( LinesPipeline2Settings const& settings ) -> uti
             .setOffset( 0U ),
     };
 
-    LTB_CHECK( pipeline_.initialize( {
-        .shader_modules         = std::move( shader_modules ),
-        .descriptor_set_count   = settings.frame_count,
-        .uniform_binding_sets   = { std::move( uniform_bindings ) },
-        .uniform_push_constants = std::move( uniform_push_constants ),
+    LTB_CHECK(
+        auto pipeline,
+        objs::VulkanGraphicsPipeline::create(
+            gpu,
+            presentation,
+            {
+                .shader_modules         = std::move( shader_modules ),
+                .descriptor_set_count   = settings.frame_count,
+                .uniform_binding_sets   = { std::move( uniform_bindings ) },
+                .uniform_push_constants = std::move( uniform_push_constants ),
+                .pipeline               = {
+                    .vertex_bindings    = std::move( vertex_bindings ),
+                    .vertex_attributes  = std::move( vertex_attributes ),
+                    .primitive_topology = vk::PrimitiveTopology::eLineList,
+                    .depth_stencil      = std::nullopt,
+                },
+            }
+        )
+    );
 
-        .pipeline = {
-            .vertex_bindings    = std::move( vertex_bindings ),
-            .vertex_attributes  = std::move( vertex_attributes ),
-            .primitive_topology = vk::PrimitiveTopology::eLineList,
-            .depth_stencil      = std::nullopt,
-        },
-    } ) );
-
-    auto const& descriptor_sets_list = pipeline_.descriptor_sets( );
+    auto const& descriptor_sets_list = pipeline.descriptor_sets( );
     LTB_CHECK_VALID( 1UZ == descriptor_sets_list.size( ) );
 
     auto const& descriptor_sets = descriptor_sets_list.front( ).get( );
@@ -116,26 +121,19 @@ auto LinesPipeline2::initialize( LinesPipeline2Settings const& settings ) -> uti
                 .setBufferInfo( descriptor_buffer_info ),
         };
 
-        gpu_.device( ).get( ).updateDescriptorSets( descriptor_writes, { } );
+        gpu.device( ).get( ).updateDescriptorSets( descriptor_writes, { } );
     }
 
-    initialized_ = true;
-
-    return utils::success( );
+    return LinesPipeline2{ gpu.device( ).get( ), std::move( pipeline ) };
 }
 
-auto LinesPipeline2::is_initialized( ) const -> bool
-{
-    return initialized_;
-}
-
-auto LinesPipeline2::initialize_mesh(
-    SimpleMesh2 const& mesh,
-    CommandPool&       command_pool,
-    vk::Queue const&   queue
+auto LinesPipeline2::add_mesh(
+    objs::VulkanGpu const& gpu,
+    SimpleMesh2 const&     mesh,
+    CommandPool const&     command_pool,
+    vk::Queue const&       queue
 ) -> utils::Result< SimpleMeshUniforms* >
 {
-    LTB_CHECK_VALID( command_pool.is_initialized( ) );
     LTB_CHECK_VALID( !mesh.positions.empty( ) );
 
     auto const vertex_count   = static_cast< uint32 >( mesh.positions.size( ) );
@@ -144,30 +142,35 @@ auto LinesPipeline2::initialize_mesh(
     auto vbo_layout = MemoryLayout{ };
     append_memory_size( vbo_layout, positions_size );
 
-    // Build the mesh in its own list and splice it in only once it's complete, so a failure
-    // doesn't leave a half-initialized mesh behind. Splicing keeps `mesh_data` valid.
-    auto  pending_mesh = std::list< MeshAndUniforms >{ };
-    auto& mesh_data    = pending_mesh.emplace_back( gpu_ );
+    LTB_CHECK(
+        auto vbo,
+        objs::VulkanBuffer::create(
+            gpu,
+            {
+                .layout             = std::move( vbo_layout ),
+                .buffer_usage       = vk::BufferUsageFlagBits::eVertexBuffer
+                                    | vk::BufferUsageFlagBits::eIndexBuffer
+                                    | vk::BufferUsageFlagBits::eTransferDst,
+                .memory_properties  = vk::MemoryPropertyFlagBits::eDeviceLocal,
+                .store_mapped_value = false,
+            }
+        )
+    );
+    LTB_CHECK_VALID( positions_size <= vbo.layout( ).total_size );
 
-    LTB_CHECK( mesh_data.vbo.initialize( {
-        .layout             = std::move( vbo_layout ),
-        .buffer_usage       = vk::BufferUsageFlagBits::eVertexBuffer
-                            | vk::BufferUsageFlagBits::eIndexBuffer
-                            | vk::BufferUsageFlagBits::eTransferDst,
-        .memory_properties  = vk::MemoryPropertyFlagBits::eDeviceLocal,
-        .store_mapped_value = false,
-    } ) );
-    LTB_CHECK_VALID( positions_size <= mesh_data.vbo.layout( ).total_size );
-
-    auto staging_vbo = objs::VulkanBuffer{ gpu_ };
-
-    LTB_CHECK( staging_vbo.initialize( {
-        .layout       = mesh_data.vbo.layout( ),
-        .buffer_usage = vk::BufferUsageFlagBits::eTransferSrc,
-        .memory_properties
-        = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent,
-        .store_mapped_value = false,
-    } ) );
+    LTB_CHECK(
+        auto staging_vbo,
+        objs::VulkanBuffer::create(
+            gpu,
+            {
+                .layout             = vbo.layout( ),
+                .buffer_usage       = vk::BufferUsageFlagBits::eTransferSrc,
+                .memory_properties  = vk::MemoryPropertyFlagBits::eHostVisible
+                                    | vk::MemoryPropertyFlagBits::eHostCoherent,
+                .store_mapped_value = false,
+            }
+        )
+    );
     LTB_CHECK_VALID( positions_size <= staging_vbo.layout( ).total_size );
 
     LTB_CHECK(
@@ -182,8 +185,10 @@ auto LinesPipeline2::initialize_mesh(
     );
     staging_vbo.memory( ).unmap( );
 
-    auto tmp_command_buffer = CommandBuffer{ gpu_.device( ), command_pool };
-    LTB_CHECK( tmp_command_buffer.initialize( ) );
+    LTB_CHECK(
+        auto const tmp_command_buffer,
+        CommandBuffer::create( gpu.device( ), command_pool )
+    );
     auto const& command_buffer = tmp_command_buffer.get( );
 
     VK_CHECK( command_buffer.begin(
@@ -192,7 +197,7 @@ auto LinesPipeline2::initialize_mesh(
 
     command_buffer.copyBuffer(
         staging_vbo.buffer( ).get( ),
-        mesh_data.vbo.buffer( ).get( ),
+        vbo.buffer( ).get( ),
         { vk::BufferCopy{ }.setSize( staging_vbo.layout( ).total_size ) }
     );
 
@@ -203,8 +208,8 @@ auto LinesPipeline2::initialize_mesh(
     VK_CHECK( queue.submit( submit_info, nullptr ) );
     VK_CHECK( queue.waitIdle( ) );
 
-    mesh_data.draw_count = vertex_count;
-    mesh_data_.splice( mesh_data_.end( ), pending_mesh );
+    // Only added once it's complete, so a failure doesn't leave a partial mesh behind.
+    auto& mesh_data = mesh_data_.emplace_back( std::move( vbo ), vertex_count );
 
     return &mesh_data.uniforms;
 }
@@ -213,7 +218,7 @@ auto LinesPipeline2::clear_meshes( ) -> utils::Result< void >
 {
     // A lazy way of synchronization. This function is not expected to be
     // called often so this slower form of synchronization is acceptable.
-    VK_CHECK( gpu_.device( ).get( ).waitIdle( ) );
+    VK_CHECK( device_.waitIdle( ) );
 
     mesh_data_.clear( );
 

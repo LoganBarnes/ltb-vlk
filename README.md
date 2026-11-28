@@ -7,7 +7,8 @@ A C++ Vulkan Library. Work in progress. See [docs/ROADMAP.md](docs/ROADMAP.md) f
 ## Requirements
 
 * CMake 3.23+
-* A C++23 compiler with `std::ranges::to` (GCC 14+ or Clang 17+)
+* A C++23 compiler with `std::expected` and `std::ranges::to` (GCC 14+, Clang 19+, Apple Clang 16+
+  or MSVC 19.40+)
 * The [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) (headers, loader, and `glslc`).
   The example apps use `VK_KHR_present_mode_fifo_latest_ready`, so use a recent SDK.
 * Linux: X11 development libraries (the ImGui GLFW backend calls X11 directly)
@@ -38,18 +39,33 @@ Without `LTB_VLK_BUILD_EXAMPLES` only the shaders the library loads itself are c
 ## Using it from another project
 
 The library can be added with CPM or `add_subdirectory`. A project that already defines the
-`glfw::glfw`, `glm::glm`, `imgui::imgui`, `tl::expected`, `magic_enum::magic_enum`,
+`glfw::glfw`, `glm::glm`, `imgui::imgui`, `magic_enum::magic_enum`,
 `spdlog::spdlog` or `cxxopts::cxxopts` packages through CPM keeps its own versions if it adds
 them first. Set `LTB_VLK_BUILD_GUI=OFF` if its ImGui is older than the one this library uses.
 
+Objects are created with static `create()` functions that return a `utils::Result`, so an
+object that exists is valid and ready to use. Nothing throws. A `Result` has to be used:
+ignoring one is a compiler warning (an error with `LTB_VLK_USE_STRICT_FLAGS`).
+
 The Vulkan objects only know about the `window::Window` interface (`ltb/window/window.hpp`),
-so any window can be presented to by implementing its four functions. A project with its own
+so any window can be presented to by implementing its three functions. A project with its own
 GLFW window wraps the raw handle instead of creating a `window::GlfwWindow`:
 
 ```cpp
-auto window = ltb::window::ExternalGlfwWindow{ glfw_window }; // GLFWwindow*, created with GLFW_NO_API
-auto gpu    = ltb::vlk::objs::VulkanGpu{ window };
+auto run( GLFWwindow* glfw_window ) -> ltb::utils::Result< void > // Created with GLFW_NO_API
+{
+    LTB_CHECK( auto const window, ltb::window::ExternalGlfwWindow::create( glfw_window ) );
+    LTB_CHECK( auto gpu, ltb::vlk::objs::VulkanGpu::create( window ) );
+    LTB_CHECK( auto presentation, ltb::vlk::objs::VulkanPresentation::create( gpu ) );
+    // ...
+    return ltb::utils::success( );
+}
 ```
+
+Objects keep Vulkan handles rather than references to each other, so they can be moved and
+stored in containers. Two rules remain: a window must stay where it is while a GPU created
+from it exists, and objects have to be destroyed before the ones they were created from
+(declare members in the order they are created).
 
 Shaders embedded in the executable are loaded with `ShaderModuleSettings::spirv_code`
 instead of `spirv_file`.

@@ -7,7 +7,7 @@
 #include "ltb/utils/macro.hpp"
 #include "ltb/vlk/vulkan.hpp"
 
-/// \brief Returns a tl::unexpected if `func` returns an error Result
+/// \brief Returns an error if `func` returns an error Result
 #define VK_CHECK1( unique_name, func )                                                             \
     do                                                                                             \
     {                                                                                              \
@@ -21,7 +21,7 @@
         }                                                                                          \
     } while ( false )
 
-/// \brief Returns a tl::unexpected if `func` returns an
+/// \brief Returns an error if `func` returns an
 ///        error, otherwise assigns the result to `var`.
 #define VK_CHECK2( unique_name, var, func )                                                        \
     auto&& unique_name = ( func );                                                                 \

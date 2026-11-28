@@ -5,6 +5,7 @@
 
 // project
 #include "ltb/vlk/headless_gpu_fixture.hpp"
+#include "ltb/vlk/objs/vulkan_presentation.hpp"
 #include "ltb/window/external_glfw_window.hpp"
 #include "ltb/window/glfw_context.hpp"
 #include "ltb/window/glfw_utils.hpp"
@@ -26,15 +27,9 @@ class HeadlessSurfaceWindow : public window::Window
 {
 public:
     [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool override
-    {
-        return true;
-    }
-
-    [[nodiscard( "Const getter" )]]
     auto framebuffer_size( ) const -> glm::ivec2 override
     {
-        return headless_size;
+        return size;
     }
 
     [[nodiscard( "Const getter" )]]
@@ -66,7 +61,8 @@ public:
         return created.value;
     }
 
-    bool fail_surface_creation = false;
+    glm::ivec2 size                  = headless_size;
+    bool       fail_surface_creation = false;
 };
 
 auto headless_surfaces_are_supported( ) -> bool
@@ -103,15 +99,24 @@ protected:
 TEST_F( WindowSurfaceTest, GpuPresentsToAnyWindowImplementation )
 {
     auto const window = HeadlessSurfaceWindow{ };
-    auto       gpu    = objs::VulkanGpu{ window };
 
-    auto const result = gpu.initialize( { } );
-    ASSERT_TRUE( result.has_value( ) ) << result.error( ).error_message( );
+    auto const gpu = objs::VulkanGpu::create( window );
+    ASSERT_TRUE( gpu.has_value( ) ) << gpu.error( ).error_message( );
 
-    EXPECT_TRUE( gpu.is_initialized( ) );
-    ASSERT_TRUE( gpu.has_surface( ) );
-    EXPECT_TRUE( gpu.surface( ).is_initialized( ) );
-    EXPECT_EQ( gpu.surface( ).framebuffer_size( ), ( vk::Extent2D{ 640U, 480U } ) );
+    ASSERT_TRUE( gpu->has_surface( ) );
+    EXPECT_TRUE( gpu->surface( ).get( ) );
+    EXPECT_EQ( gpu->surface( ).framebuffer_size( ), ( vk::Extent2D{ 640U, 480U } ) );
+}
+
+TEST_F( WindowSurfaceTest, SurfaceStillReadsTheWindowAfterTheGpuIsMoved )
+{
+    auto const window = HeadlessSurfaceWindow{ };
+
+    auto gpu = objs::VulkanGpu::create( window );
+    ASSERT_TRUE( gpu.has_value( ) ) << gpu.error( ).error_message( );
+
+    auto const moved = objs::VulkanGpu{ std::move( gpu.value( ) ) };
+    EXPECT_EQ( moved.surface( ).framebuffer_size( ), ( vk::Extent2D{ 640U, 480U } ) );
 }
 
 TEST_F( WindowSurfaceTest, WindowSurfaceErrorIsReported )
@@ -119,23 +124,66 @@ TEST_F( WindowSurfaceTest, WindowSurfaceErrorIsReported )
     auto window                  = HeadlessSurfaceWindow{ };
     window.fail_surface_creation = true;
 
-    auto       gpu    = objs::VulkanGpu{ window };
-    auto const result = gpu.initialize( { } );
+    auto const gpu = objs::VulkanGpu::create( window );
 
-    ASSERT_FALSE( result.has_value( ) );
+    ASSERT_FALSE( gpu.has_value( ) );
     EXPECT_NE(
-        result.error( ).error_message( ).find( "This window has no surface" ),
+        gpu.error( ).error_message( ).find( "This window has no surface" ),
         std::string::npos
-    ) << result.error( ).error_message( );
-    EXPECT_FALSE( gpu.is_initialized( ) );
+    ) << gpu.error( ).error_message( );
+}
+
+TEST_F( WindowSurfaceTest, PresentationIsRebuiltWhenTheWindowSizeChanges )
+{
+    auto window = HeadlessSurfaceWindow{ };
+
+    auto const gpu = objs::VulkanGpu::create( window );
+    ASSERT_TRUE( gpu.has_value( ) ) << gpu.error( ).error_message( );
+
+    auto presentation = objs::VulkanPresentation::create( *gpu );
+    ASSERT_TRUE( presentation.has_value( ) ) << presentation.error( ).error_message( );
+
+    auto const image_count = presentation->swapchain( ).images( ).size( );
+    EXPECT_GT( image_count, 0U );
+    EXPECT_EQ( presentation->swapchain_image_views( ).size( ), image_count );
+    EXPECT_EQ( presentation->framebuffers( ).size( ), image_count );
+    EXPECT_EQ( presentation->swapchain( ).settings( ).extent, ( vk::Extent2D{ 640U, 480U } ) );
+
+    // Same size: nothing is rebuilt.
+    auto const original_swapchain = presentation->swapchain( ).get( );
+    ASSERT_TRUE( presentation->rebuild( *gpu, { } ).has_value( ) );
+    EXPECT_EQ( presentation->swapchain( ).get( ), original_swapchain );
+
+    // A minimized window keeps the current swapchain.
+    window.size = { 0, 0 };
+    ASSERT_TRUE( presentation->rebuild( *gpu, { .rebuild = objs::Rebuild::Always } ).has_value( ) );
+    EXPECT_EQ( presentation->swapchain( ).get( ), original_swapchain );
+
+    // A new size replaces the swapchain and everything built on it.
+    window.size        = { 320, 240 };
+    auto const resized = presentation->rebuild( *gpu, { } );
+    ASSERT_TRUE( resized.has_value( ) ) << resized.error( ).error_message( );
+
+    EXPECT_NE( presentation->swapchain( ).get( ), original_swapchain );
+    EXPECT_EQ( presentation->swapchain( ).settings( ).extent, ( vk::Extent2D{ 320U, 240U } ) );
+    EXPECT_EQ(
+        presentation->framebuffers( ).size( ),
+        presentation->swapchain( ).images( ).size( )
+    );
+
+    // The same size again, but forced.
+    auto const resized_swapchain = presentation->swapchain( ).get( );
+    auto const forced = presentation->rebuild( *gpu, { .rebuild = objs::Rebuild::Always } );
+    ASSERT_TRUE( forced.has_value( ) ) << forced.error( ).error_message( );
+    EXPECT_NE( presentation->swapchain( ).get( ), resized_swapchain );
 }
 
 // Needs a display as well as a GPU, so it is skipped on machines without one. The
 // fixture's windowless GPU is only used to skip the test when there is no Vulkan device.
 TEST_F( HeadlessGpuTest, GpuPresentsToAGlfwWindowItDoesNotOwn )
 {
-    auto glfw = window::GlfwContext{ };
-    if ( !glfw.initialize( ) || ( GLFW_FALSE == ::glfwVulkanSupported( ) ) )
+    auto const glfw = window::GlfwContext::create( );
+    if ( !glfw || ( GLFW_FALSE == ::glfwVulkanSupported( ) ) )
     {
         GTEST_SKIP( ) << "GLFW can't create Vulkan windows here";
     }
@@ -150,22 +198,21 @@ TEST_F( HeadlessGpuTest, GpuPresentsToAGlfwWindowItDoesNotOwn )
         GTEST_SKIP( ) << "GLFW can't create a window here";
     }
 
-    auto const window = window::ExternalGlfwWindow{ handle.get( ) };
-    ASSERT_TRUE( window.is_initialized( ) );
-    EXPECT_EQ( window.get( ), handle.get( ) );
+    auto const window = window::ExternalGlfwWindow::create( handle.get( ) );
+    ASSERT_TRUE( window.has_value( ) ) << window.error( ).error_message( );
+    EXPECT_EQ( window->get( ), handle.get( ) );
 
-    auto       gpu    = objs::VulkanGpu{ window };
-    auto const result = gpu.initialize( { } );
-    ASSERT_TRUE( result.has_value( ) ) << result.error( ).error_message( );
+    auto const gpu = objs::VulkanGpu::create( window.value( ) );
+    ASSERT_TRUE( gpu.has_value( ) ) << gpu.error( ).error_message( );
 
-    ASSERT_TRUE( gpu.has_surface( ) );
-    EXPECT_TRUE( gpu.surface( ).is_initialized( ) );
+    ASSERT_TRUE( gpu->has_surface( ) );
+    EXPECT_TRUE( gpu->surface( ).get( ) );
 
-    auto const size = window.framebuffer_size( );
+    auto const size = window->framebuffer_size( );
     EXPECT_GT( size.x, 0 );
     EXPECT_GT( size.y, 0 );
     EXPECT_EQ(
-        gpu.surface( ).framebuffer_size( ),
+        gpu->surface( ).framebuffer_size( ),
         ( vk::Extent2D{ static_cast< uint32_t >( size.x ), static_cast< uint32_t >( size.y ) } )
     );
 }

@@ -29,12 +29,8 @@ struct VulkanComputePipelineSettings
 class VulkanComputePipeline
 {
 public:
-    explicit( false ) VulkanComputePipeline( VulkanGpu& gpu );
-
-    auto initialize( VulkanComputePipelineSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create( VulkanGpu const& gpu, VulkanComputePipelineSettings settings )
+        -> utils::Result< VulkanComputePipeline >;
 
     auto bind( vk::CommandBuffer const& command_buffer ) -> void;
 
@@ -61,22 +57,20 @@ public:
     auto pipeline( ) -> ComputePipeline&;
 
 private:
-    VulkanGpu& gpu_;
+    VulkanComputePipeline(
+        ShaderModule        shader_module,
+        DescriptorSetLayout descriptor_set_layout,
+        DescriptorSets      descriptor_sets,
+        PipelineLayout      pipeline_layout,
+        ComputePipeline     pipeline
+    );
 
-    ShaderModule shader_module_ = { gpu_.device( ) };
-
-    DescriptorSetLayout descriptor_set_layout_ = { gpu_.device( ) };
-    DescriptorSets      descriptor_sets_       = { gpu_.device( ), gpu_.descriptor_pool( ) };
-
-    PipelineLayout pipeline_layout_ = { gpu_.device( ) };
-
-    ComputePipeline pipeline_ = {
-        gpu_.device( ),
-        shader_module_,
-        pipeline_layout_,
-    };
-
-    bool initialized_ = false;
+    // Declared in dependency order, so they are destroyed in reverse.
+    ShaderModule        shader_module_;
+    DescriptorSetLayout descriptor_set_layout_;
+    DescriptorSets      descriptor_sets_;
+    PipelineLayout      pipeline_layout_;
+    ComputePipeline     pipeline_;
 };
 
 } // namespace ltb::vlk::objs

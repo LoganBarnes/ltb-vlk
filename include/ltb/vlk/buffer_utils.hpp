@@ -20,8 +20,8 @@ auto copy_buffer(
 ) -> utils::Result< void >;
 
 auto copy_buffer(
-    Device&                              device,
-    CommandPool&                         command_pool,
+    Device const&                        device,
+    CommandPool const&                   command_pool,
     vk::Queue const&                     submit_queue,
     Buffer const&                        src_buffer,
     Buffer const&                        dst_buffer,

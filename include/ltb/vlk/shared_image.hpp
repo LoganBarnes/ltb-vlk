@@ -18,10 +18,10 @@
 
 /// Images whose memory is shared between processes (or between devices in one process).
 ///
-/// One side calls `create()` and `export_handle()`, sends the handle (with a Channel) and
-/// `info()` to the other side, which calls `import()`. Both sides then have a `vk::Image`
-/// backed by the same memory. Only images on the same GPU and driver can share memory
-/// (compare `PhysicalDevice::identity()`).
+/// One side calls `SharedImage::create()` and `export_handle()`, sends the handle (with a
+/// Channel) and `info()` to the other side, which calls `SharedImage::import()`. Both sides then
+/// have a `vk::Image` backed by the same memory. Only images on the same GPU and driver can share
+/// memory (compare `PhysicalDevice::identity()`).
 ///
 /// Backends:
 ///
@@ -68,22 +68,20 @@ auto shared_image_device_extensions( ) -> std::vector< char const* >;
 class SharedImage
 {
 public:
-    explicit( false ) SharedImage( Device& device );
-
     /// \brief Creates an image whose memory can be exported with `export_handle()`.
-    auto create( SharedImageSettings settings ) -> utils::Result< void >;
+    static auto create( Device const& device, SharedImageSettings settings )
+        -> utils::Result< SharedImage >;
 
     /// \brief Creates an image backed by memory another process (or device) exported.
     ///        Takes ownership of `handle`, whether or not the import succeeds.
-    auto import( SharedImageInfo const& info, ipc::NativeHandle handle ) -> utils::Result< void >;
+    static auto
+    import( Device const& device, SharedImageInfo const& info, ipc::NativeHandle handle )
+        -> utils::Result< SharedImage >;
 
     /// \brief A new handle to the image's memory for another process. The caller owns it,
     ///        and can send it with a Channel (which gives the receiver its own copy).
     [[nodiscard( "Const computation" )]]
     auto export_handle( ) const -> utils::Result< ipc::NativeHandle >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
 
     [[nodiscard( "Const getter" )]]
     auto info( ) const -> SharedImageInfo const&;
@@ -92,15 +90,13 @@ public:
     auto image( ) const -> Image const&;
     auto image( ) -> Image&;
 
-    auto reset( ) -> void;
-
 private:
-    Device& device_;
+    SharedImage( Image image, DeviceMemory memory, SharedImageInfo info );
 
-    Image           image_       = { device_ };
-    DeviceMemory    memory_      = { device_ };
-    SharedImageInfo info_        = { };
-    bool            initialized_ = false;
+    // The memory is destroyed before the image it backs (member order).
+    Image           image_;
+    DeviceMemory    memory_;
+    SharedImageInfo info_;
 };
 
 #endif

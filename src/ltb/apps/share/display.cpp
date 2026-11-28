@@ -90,74 +90,85 @@ auto check_hello(
 
 } // namespace
 
-ShareDisplay::Producer::Producer(
-    vlk::objs::VulkanGpu& gpu,
-    ipc::Channel          connection,
-    uint64 const          producer_id
-)
-    : id( producer_id )
-    , channel( std::move( connection ) )
-    , texture( gpu )
-    , texture_view( gpu.device( ) )
-{
-}
-
 ShareDisplay::ShareDisplay(
-    window::GlfwContext& glfw_context,
-    window::GlfwWindow&  glfw_window,
-    DisplaySettings      settings
+    vlk::objs::VulkanGpu              gpu,
+    vlk::objs::VulkanPresentation     presentation,
+    vlk::objs::VulkanGraphicsPipeline pipeline,
+    vlk::objs::VulkanCommandAndSync   cmd_and_sync,
+    vk::UniqueSampler                 sampler,
+    ipc::ChannelListener              listener
 )
-    : glfw_context_( glfw_context )
-    , glfw_window_( glfw_window )
-    , settings_( std::move( settings ) )
+    : gpu_( std::move( gpu ) )
+    , graphics_queue_( gpu_.device( ).queues( ).at( vlk::QueueType::Graphics ) )
+    , present_queue_( gpu_.device( ).queues( ).at( vlk::QueueType::Surface ) )
+    , graphics_family_( gpu_.physical_device( ).queue_families( ).at( vlk::QueueType::Graphics ) )
+    , presentation_( std::move( presentation ) )
+    , pipeline_( std::move( pipeline ) )
+    , cmd_and_sync_( std::move( cmd_and_sync ) )
+    , sampler_( std::move( sampler ) )
+    , listener_( std::move( listener ) )
 {
 }
 
-auto ShareDisplay::initialize( ) -> utils::Result< exec::UpdateLoopStatus >
+auto ShareDisplay::create( window::Window const& window, DisplaySettings const& settings )
+    -> utils::Result< ShareDisplay >
 {
-    if ( this->is_initialized( ) )
-    {
-        return exec::UpdateLoopStatus{ };
-    }
-    LTB_CHECK_VALID( glfw_context_.is_initialized( ) );
-    LTB_CHECK_VALID( glfw_window_.is_initialized( ) );
-
     // The default extensions (swapchain) plus sharing image memory between processes.
     auto gpu_settings = vlk::objs::VulkanGpuSettings{ };
     std::ranges::copy(
         vlk::shared_image_device_extensions( ),
         std::back_inserter( gpu_settings.device.extensions )
     );
-    LTB_CHECK( gpu_.initialize( std::move( gpu_settings ) ) );
+    LTB_CHECK( auto gpu, vlk::objs::VulkanGpu::create( window, std::move( gpu_settings ) ) );
     spdlog::info(
         "Displaying on {}",
-        std::string( gpu_.physical_device( ).properties( ).deviceName.data( ) )
+        std::string( gpu.physical_device( ).properties( ).deviceName.data( ) )
     );
 
-    auto const& queues = gpu_.device( ).queues( );
-    LTB_CHECK_VALID( queues.contains( vlk::QueueType::Graphics ) );
-    LTB_CHECK_VALID( queues.contains( vlk::QueueType::Surface ) );
-    graphics_queue_  = queues.at( vlk::QueueType::Graphics );
-    present_queue_   = queues.at( vlk::QueueType::Surface );
-    graphics_family_ = gpu_.physical_device( ).queue_families( ).at( vlk::QueueType::Graphics );
+    // The constructor looks these queues up.
+    LTB_CHECK_VALID( gpu.device( ).queues( ).contains( vlk::QueueType::Graphics ) );
+    LTB_CHECK_VALID( gpu.device( ).queues( ).contains( vlk::QueueType::Surface ) );
 
-    LTB_CHECK( presentation_.initialize( { } ) );
-    LTB_CHECK( this->initialize_graphics( ) );
+    LTB_CHECK( auto presentation, vlk::objs::VulkanPresentation::create( gpu ) );
+    LTB_CHECK( auto pipeline, create_tile_pipeline( gpu, presentation ) );
+    LTB_CHECK(
+        auto cmd_and_sync,
+        vlk::objs::VulkanCommandAndSync::create(
+            gpu,
+            {
+                .frame_count = exec::max_frames_in_flight,
+                .image_count = static_cast< uint32 >( presentation.swapchain( ).images( ).size( ) ),
+                .command_pool = { .queue_type = vlk::QueueType::Graphics },
+            }
+        )
+    );
 
-    LTB_CHECK( listener_, ipc::ChannelListener::listen( settings_.address ) );
+    VK_CHECK(
+        auto sampler,
+        gpu.device( ).get( ).createSamplerUnique(
+            vk::SamplerCreateInfo{ }
+                .setMagFilter( vk::Filter::eLinear )
+                .setMinFilter( vk::Filter::eLinear )
+                .setAddressModeU( vk::SamplerAddressMode::eClampToEdge )
+                .setAddressModeV( vk::SamplerAddressMode::eClampToEdge )
+                .setAddressModeW( vk::SamplerAddressMode::eClampToEdge )
+        )
+    );
+
+    LTB_CHECK( auto listener, ipc::ChannelListener::listen( settings.address ) );
     spdlog::info(
         "Waiting for producers at '{}'. Start them with --share (and the same --socket).",
-        settings_.address
+        settings.address
     );
 
-    initialized_ = true;
-
-    return exec::UpdateLoopStatus{ };
-}
-
-auto ShareDisplay::is_initialized( ) const -> bool
-{
-    return initialized_;
+    return ShareDisplay{
+        std::move( gpu ),
+        std::move( presentation ),
+        std::move( pipeline ),
+        std::move( cmd_and_sync ),
+        std::move( sampler ),
+        std::move( listener ),
+    };
 }
 
 auto ShareDisplay::fixed_step_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests
@@ -217,18 +228,21 @@ auto ShareDisplay::clean_up( ) -> utils::Result< void >
     VK_CHECK( gpu_.device( ).get( ).waitIdle( ) );
     if ( failure_.has_value( ) )
     {
-        return tl::make_unexpected( failure_.value( ) );
+        return std::unexpected( failure_.value( ) );
     }
     return utils::success( );
 }
 
-auto ShareDisplay::initialize_graphics( ) -> utils::Result< void >
+auto ShareDisplay::create_tile_pipeline(
+    vlk::objs::VulkanGpu const&          gpu,
+    vlk::objs::VulkanPresentation const& presentation
+) -> utils::Result< vlk::objs::VulkanGraphicsPipeline >
 {
     auto pipeline_settings = vlk::GraphicsPipelineSettings{ };
     pipeline_settings.rasterizer.setCullMode( vk::CullModeFlagBits::eNone );
 
     // One descriptor set per tile, each holding that producer's texture.
-    LTB_CHECK( pipeline_.initialize( {
+    return vlk::objs::VulkanGraphicsPipeline::create( gpu, presentation, {
         .shader_modules = {
             {
                 .spirv_file = vlk::config::spirv_dir_path( ) / "share" / "tile.vert.spv",
@@ -255,28 +269,7 @@ auto ShareDisplay::initialize_graphics( ) -> utils::Result< void >
                 .setSize( sizeof( TileParams ) ),
         },
         .pipeline = std::move( pipeline_settings ),
-    } ) );
-
-    LTB_CHECK( cmd_and_sync_.initialize( {
-        .frame_count  = exec::max_frames_in_flight,
-        .image_count  = static_cast< uint32 >( presentation_.swapchain( ).images( ).size( ) ),
-        .command_pool = { .queue_type = vlk::QueueType::Graphics },
-    } ) );
-    releases_by_frame_.resize( exec::max_frames_in_flight );
-
-    VK_CHECK(
-        sampler_,
-        gpu_.device( ).get( ).createSamplerUnique(
-            vk::SamplerCreateInfo{ }
-                .setMagFilter( vk::Filter::eLinear )
-                .setMinFilter( vk::Filter::eLinear )
-                .setAddressModeU( vk::SamplerAddressMode::eClampToEdge )
-                .setAddressModeV( vk::SamplerAddressMode::eClampToEdge )
-                .setAddressModeW( vk::SamplerAddressMode::eClampToEdge )
-        )
-    );
-
-    return utils::success( );
+    } );
 }
 
 auto ShareDisplay::accept_connections( ) -> utils::Result< void >
@@ -289,8 +282,7 @@ auto ShareDisplay::accept_connections( ) -> utils::Result< void >
             return utils::success( );
         }
         auto& producer
-            = producers_
-                  .emplace_back( gpu_, std::move( connection.value( ) ), next_producer_id_++ );
+            = producers_.emplace_back( next_producer_id_++, std::move( connection.value( ) ) );
         spdlog::debug( "Producer {} connected", producer.id );
     }
 }
@@ -364,24 +356,41 @@ auto ShareDisplay::import_producer(
 
     auto const extent = hello.image.settings.extent;
 
+    // Built here and only stored once everything exists, so a producer that fails part-way
+    // isn't left with some of its images.
+    auto slots = std::vector< vlk::SharedImage >{ };
+    slots.reserve( handles.size( ) );
     for ( auto& handle : handles )
     {
-        auto& slot = producer.slots.emplace_back( gpu_.device( ) );
-        LTB_CHECK( slot.import( hello.image, std::move( handle ) ) );
+        LTB_CHECK(
+            auto slot,
+            vlk::SharedImage::import( gpu_.device( ), hello.image, std::move( handle ) )
+        );
+        slots.push_back( std::move( slot ) );
     }
 
-    LTB_CHECK( producer.texture.initialize( {
-        .image = {
-            .extent = { extent.width, extent.height, 1U },
-            .format = shared_image_format,
-            .usage  = vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
-        },
-        .memory_properties = vk::MemoryPropertyFlagBits::eDeviceLocal,
-    } ) );
-    LTB_CHECK( producer.texture_view.initialize( {
-        .image  = producer.texture.image( ).get( ),
-        .format = shared_image_format,
-    } ) );
+    LTB_CHECK(
+        auto texture,
+        vlk::objs::VulkanImage::create(
+            gpu_,
+            {
+                .image = {
+                    .extent = { extent.width, extent.height, 1U },
+                    .format = shared_image_format,
+                    .usage  = vk::ImageUsageFlagBits::eTransferDst
+                            | vk::ImageUsageFlagBits::eSampled,
+                },
+                .memory_properties = vk::MemoryPropertyFlagBits::eDeviceLocal,
+            }
+        )
+    );
+    LTB_CHECK(
+        auto texture_view,
+        vlk::ImageView::create(
+            gpu_.device( ),
+            { .image = texture.image( ).get( ), .format = shared_image_format }
+        )
+    );
 
     auto const  tile = static_cast< uint32 >( std::distance( tile_in_use_.begin( ), free_tile ) );
     auto const& tile_sets = pipeline_.descriptor_sets( ).front( ).get( );
@@ -389,7 +398,7 @@ auto ShareDisplay::import_producer(
 
     auto const image_info = vk::DescriptorImageInfo{ }
                                 .setSampler( sampler_.get( ) )
-                                .setImageView( producer.texture_view.get( ) )
+                                .setImageView( texture_view.get( ) )
                                 .setImageLayout( vk::ImageLayout::eShaderReadOnlyOptimal );
     gpu_.device( ).get( ).updateDescriptorSets(
         vk::WriteDescriptorSet{ }
@@ -400,9 +409,12 @@ auto ShareDisplay::import_producer(
         { }
     );
 
-    *free_tile     = true;
-    producer.tile  = tile;
-    producer.hello = hello;
+    *free_tile            = true;
+    producer.slots        = std::move( slots );
+    producer.texture      = std::move( texture );
+    producer.texture_view = std::move( texture_view );
+    producer.tile         = tile;
+    producer.hello        = hello;
 
     spdlog::info(
         "Producer {} (process {}) connected: {}x{}",
@@ -524,7 +536,7 @@ auto ShareDisplay::record_copies( vlk::objs::FrameInfo const& frame ) -> void
         }
         auto const  slot_index = producer.ready_slot.value( );
         auto const& shared     = producer.slots[ slot_index ].image( );
-        auto const& texture    = producer.texture.image( );
+        auto const& texture    = producer.texture->image( );
 
         // Take ownership of the producer's image (matching the producer's release).
         auto acquire = image_barrier(
@@ -684,7 +696,7 @@ auto ShareDisplay::record_tiles( vlk::objs::FrameInfo const& frame ) -> void
 
 auto ShareDisplay::rebuild_presentation( vlk::objs::Rebuild const rebuild ) -> utils::Result< void >
 {
-    return presentation_.rebuild( { .rebuild = rebuild } );
+    return presentation_.rebuild( gpu_, { .rebuild = rebuild } );
 }
 
 } // namespace ltb::share

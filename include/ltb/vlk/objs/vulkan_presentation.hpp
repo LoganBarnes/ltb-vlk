@@ -60,39 +60,30 @@ struct BeginRenderPassSettings
     std::optional< vk::Rect2D >   scissor     = std::nullopt;
 };
 
+/// \brief Everything needed to render to a window: the swapchain, its image views, an
+///        optional depth buffer, the render pass and one framebuffer per swapchain image.
 class VulkanPresentation
 {
 public:
-    explicit( false ) VulkanPresentation( VulkanGpu& gpu );
+    /// \brief `gpu` has to have been created with a window.
+    static auto create( VulkanGpu const& gpu, VulkanPresentationSettings settings = { } )
+        -> utils::Result< VulkanPresentation >;
 
-    auto initialize( VulkanPresentationSettings settings ) -> utils::Result< void >;
-    auto rebuild( VulkanPresentationRebuildSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    /// \brief Recreates the swapchain and everything built on it (e.g. after a resize). The
+    ///        render pass is kept. Does nothing while the window is minimized.
+    /// \details Waits for the device to be idle first. If this fails, the old swapchain may
+    ///          already have been retired, so stop rendering and report the error.
+    auto rebuild( VulkanGpu const& gpu, VulkanPresentationRebuildSettings settings )
+        -> utils::Result< void >;
 
     auto begin_render_pass( BeginRenderPassSettings const& settings ) -> utils::Result< void >;
 
-    /// \brief Only valid after `initialize()` succeeds.
     [[nodiscard( "Const getter" )]]
     auto swapchain( ) const -> Swapchain const&;
     auto swapchain( ) -> Swapchain&;
 
     [[nodiscard( "Const getter" )]]
     auto swapchain_image_views( ) const -> std::vector< ImageView > const&;
-    auto swapchain_image_views( ) -> std::vector< ImageView >&;
-
-    [[nodiscard( "Const getter" )]]
-    auto depth_image( ) const -> Image const&;
-    auto depth_image( ) -> Image&;
-
-    [[nodiscard( "Const getter" )]]
-    auto depth_memory( ) const -> DeviceMemory const&;
-    auto depth_memory( ) -> DeviceMemory&;
-
-    [[nodiscard( "Const getter" )]]
-    auto depth_image_view( ) const -> ImageView const&;
-    auto depth_image_view( ) -> ImageView&;
 
     [[nodiscard( "Const getter" )]]
     auto render_pass( ) const -> RenderPass const&;
@@ -100,27 +91,29 @@ public:
 
     [[nodiscard( "Const getter" )]]
     auto framebuffers( ) const -> std::vector< Framebuffer > const&;
-    auto framebuffers( ) -> std::vector< Framebuffer >&;
 
 private:
-    VulkanGpu& gpu_;
+    /// \brief The swapchain and everything that has to be recreated with it. Declared in
+    ///        dependency order, so the members are destroyed in reverse.
+    struct Targets
+    {
+        Swapchain                    swapchain;
+        std::vector< ImageView >     swapchain_image_views;
+        std::optional< VulkanImage > depth_image;
+        std::optional< ImageView >   depth_image_view;
+        std::vector< Framebuffer >   framebuffers;
+    };
 
-    // Created in `initialize()` once we know the GPU has a surface.
-    std::optional< Swapchain > swapchain_             = std::nullopt;
-    std::vector< ImageView >   swapchain_image_views_ = { };
+    VulkanPresentation( RenderPass render_pass, Targets targets );
 
-    VulkanImage d_image_          = { gpu_ };
-    ImageView   depth_image_view_ = { gpu_.device( ) };
+    /// \brief Builds the image views, depth buffer and framebuffers for `swapchain`.
+    static auto
+    create_targets( VulkanGpu const& gpu, Swapchain swapchain, RenderPass const& render_pass )
+        -> utils::Result< Targets >;
 
-    RenderPass                 render_pass_  = { gpu_.device( ) };
-    std::vector< Framebuffer > framebuffers_ = { };
-
-    bool initialized_ = false;
-
-    auto initialize_swapchain(
-        SwapchainSettings  swapchain_settings,
-        RenderPassSettings render_pass_settings
-    ) -> utils::Result< void >;
+    // The framebuffers in `targets_` use the render pass, so it is declared first.
+    RenderPass render_pass_;
+    Targets    targets_;
 };
 
 } // namespace ltb::vlk::objs

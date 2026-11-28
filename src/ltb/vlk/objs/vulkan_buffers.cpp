@@ -10,79 +10,69 @@
 
 namespace ltb::vlk::objs
 {
+namespace
+{
 
-VulkanBuffers::VulkanBuffers( VulkanGpu& gpu )
-    : gpu_( gpu )
+struct BindBufferMemory
+{
+    vk::Device       device;
+    vk::DeviceMemory memory;
+
+    auto operator( )( Buffer const& buffer, MemoryRange const& range ) const -> vk::Result
+    {
+        return device.bindBufferMemory( buffer.get( ), memory, range.offset );
+    }
+};
+
+} // namespace
+
+VulkanBuffers::VulkanBuffers(
+    std::vector< Buffer > buffers,
+    MemoryLayout          layout,
+    DeviceMemory          memory
+)
+    : buffers_( std::move( buffers ) )
+    , layout_( std::move( layout ) )
+    , memory_( std::move( memory ) )
 {
 }
 
-auto VulkanBuffers::initialize( VulkanBuffersSettings const& settings ) -> utils::Result< void >
+auto VulkanBuffers::create( VulkanGpu const& gpu, VulkanBuffersSettings const& settings )
+    -> utils::Result< VulkanBuffers >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( gpu_.is_initialized( ) );
     LTB_CHECK_VALID( !settings.buffers.empty( ) );
 
-    // Undo any partial initialization on failure so initialize() can be retried.
-    auto const initialize_resources = [ this, &settings ]( ) -> utils::Result< void > {
-        for ( auto const& buffer_settings : settings.buffers )
-        {
-            LTB_CHECK( buffers_.emplace_back( gpu_.device( ) ).initialize( buffer_settings ) );
-        }
+    auto const& device = gpu.device( );
 
-        auto const memory_requirements
-            = get_member_functions( buffers_, &Buffer::memory_requirements );
-
-        LTB_CHECK(
-            layout_,
-            initialize_memory_chunk(
-                memory_,
-                gpu_.physical_device( ),
-                memory_requirements,
-                settings.memory_properties
-            )
-        );
-        LTB_CHECK_VALID( layout_.ranges.size( ) == buffers_.size( ) );
-
-        auto const& device = gpu_.device( ).get( );
-
-        auto const buffer_count = buffers_.size( );
-        for ( auto i = 0U; i < buffer_count; ++i )
-        {
-            auto const& buffer       = buffers_[ i ];
-            auto const& memory_range = layout_.ranges[ i ];
-
-            VK_CHECK(
-                device.bindBufferMemory( buffer.get( ), memory_.get( ), memory_range.offset )
-            );
-        }
-
-        return utils::success( );
-    };
-    if ( auto result = initialize_resources( ); !result )
+    auto buffers = std::vector< Buffer >{ };
+    buffers.reserve( settings.buffers.size( ) );
+    for ( auto const& buffer_settings : settings.buffers )
     {
-        this->reset( );
-        return result;
+        LTB_CHECK( auto buffer, Buffer::create( device, buffer_settings ) );
+        buffers.push_back( std::move( buffer ) );
     }
 
-    initialized_ = true;
+    LTB_CHECK(
+        auto chunk,
+        allocate_memory_chunk(
+            device,
+            get_member_functions( buffers, &Buffer::memory_requirements ),
+            settings.memory_properties
+        )
+    );
+    LTB_CHECK_VALID( chunk.layout.ranges.size( ) == buffers.size( ) );
 
-    return utils::success( );
-}
+    auto const bind = BindBufferMemory{ device.get( ), chunk.memory.get( ) };
+    for ( auto i = 0UZ; i < buffers.size( ); ++i )
+    {
+        VK_CHECK( bind( buffers[ i ], chunk.layout.ranges[ i ] ) );
+    }
 
-auto VulkanBuffers::is_initialized( ) const -> bool
-{
-    return initialized_;
-}
-
-auto VulkanBuffers::reset( ) -> void
-{
-    memory_.reset( );
-    layout_ = { };
-    buffers_.clear( );
-    initialized_ = false;
+    return VulkanBuffers{
+        std::move( buffers ),
+        std::move( chunk.layout ),
+        std::move( chunk.memory ),
+    };
 }
 
 auto VulkanBuffers::layout( ) const -> MemoryLayout const&

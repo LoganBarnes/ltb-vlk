@@ -13,37 +13,31 @@
 namespace ltb::vlk
 {
 
-DescriptorSetLayout::DescriptorSetLayout( Device& device )
-    : device_( device )
+DescriptorSetLayout::DescriptorSetLayout(
+    DescriptorSetLayoutSettings   settings,
+    vk::UniqueDescriptorSetLayout descriptor_set_layout
+)
+    : settings_( std::move( settings ) )
+    , descriptor_set_layout_( std::move( descriptor_set_layout ) )
 {
 }
 
-auto DescriptorSetLayout::initialize( DescriptorSetLayoutSettings settings )
-    -> utils::Result< void >
+auto DescriptorSetLayout::create( Device const& device, DescriptorSetLayoutSettings settings )
+    -> utils::Result< DescriptorSetLayout >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
 
     auto const create_info = vk::DescriptorSetLayoutCreateInfo{ }.setBindings( settings.bindings );
 
     VK_CHECK(
         auto descriptor_set_layout,
-        device_.get( ).createDescriptorSetLayoutUnique( create_info )
+        device.get( ).createDescriptorSetLayoutUnique( create_info )
     );
     spdlog::debug( "vk::createDescriptorSetLayoutUnique()" );
 
-    settings_              = std::move( settings );
-    descriptor_set_layout_ = std::move( descriptor_set_layout );
-
-    return utils::success( );
-}
-
-auto DescriptorSetLayout::is_initialized( ) const -> bool
-{
-    return nullptr != descriptor_set_layout_.get( );
+    return DescriptorSetLayout{
+        std::move( settings ),
+        std::move( descriptor_set_layout ),
+    };
 }
 
 auto DescriptorSetLayout::get( ) const -> vk::DescriptorSetLayout const&

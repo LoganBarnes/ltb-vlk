@@ -27,7 +27,8 @@ jobs:
       matrix:
         compiler:
           - { name: gcc-14, cc: gcc-14, cxx: g++-14 }
-          - { name: clang-18, cc: clang-18, cxx: clang++-18 }
+          # Clang 19 is the first that can use libstdc++'s std::expected.
+          - { name: clang-19, cc: clang-19, cxx: clang++-19, packages: clang-19 }
 
     env:
       CC: ${{ matrix.compiler.cc }}
@@ -48,7 +49,8 @@ jobs:
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxkbcommon-dev \
             libgl-dev \
             libtbb-dev \
-            mesa-vulkan-drivers
+            mesa-vulkan-drivers \
+            ${{ matrix.compiler.packages }}
 
       - name: Cache Vulkan SDK
         id: cache-vulkan-sdk

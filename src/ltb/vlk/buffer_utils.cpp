@@ -39,16 +39,15 @@ auto copy_buffer(
 }
 
 auto copy_buffer(
-    Device&                              device,
-    CommandPool&                         command_pool,
+    Device const&                        device,
+    CommandPool const&                   command_pool,
     vk::Queue const&                     submit_queue,
     Buffer const&                        src_buffer,
     Buffer const&                        dst_buffer,
     std::vector< vk::BufferCopy > const& buffer_regions
 ) -> utils::Result< void >
 {
-    auto tmp_copy_command_buffer = CommandBuffer{ device, command_pool };
-    LTB_CHECK( tmp_copy_command_buffer.initialize( ) );
+    LTB_CHECK( auto const tmp_copy_command_buffer, CommandBuffer::create( device, command_pool ) );
 
     return copy_buffer(
         tmp_copy_command_buffer.get( ),

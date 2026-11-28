@@ -10,6 +10,7 @@
 #include "ltb/vlk/check.hpp"
 #include "ltb/vlk/command_buffer.hpp"
 #include "ltb/vlk/command_pool.hpp"
+#include "ltb/vlk/headless_gpu_fixture.hpp"
 #include "ltb/vlk/objs/vulkan_gpu.hpp"
 
 // external
@@ -19,6 +20,7 @@
 #include <array>
 #include <cstdlib>
 #include <functional>
+#include <optional>
 #include <string_view>
 
 namespace ltb::vlk
@@ -46,14 +48,12 @@ auto graphics_family( objs::VulkanGpu const& gpu ) -> uint32
 }
 
 auto submit_and_wait(
-    objs::VulkanGpu&                                  gpu,
+    objs::VulkanGpu const&                            gpu,
     std::function< void( vk::CommandBuffer const& ) > record
 ) -> utils::Result< void >
 {
-    auto pool = CommandPool{ gpu.device( ), gpu.physical_device( ) };
-    LTB_CHECK( pool.initialize( ) );
-    auto command_buffer = CommandBuffer{ gpu.device( ), pool };
-    LTB_CHECK( command_buffer.initialize( ) );
+    LTB_CHECK( auto const pool, CommandPool::create( gpu.device( ) ) );
+    LTB_CHECK( auto const command_buffer, CommandBuffer::create( gpu.device( ), pool ) );
     auto const& commands = command_buffer.get( );
 
     VK_CHECK( commands.begin( vk::CommandBufferBeginInfo{ } ) );
@@ -75,57 +75,60 @@ protected:
         auto const settings = objs::VulkanGpuSettings{
             .device = { .extensions = shared_image_device_extensions( ) },
         };
-        auto result = exporter_.initialize( settings ).and_then( [ this, &settings ]( ) {
-            return importer_.initialize( settings );
-        } );
-        if ( !result )
+        auto exporter = objs::VulkanGpu::create( settings );
+        auto importer = objs::VulkanGpu::create( settings );
+        if ( !exporter || !importer )
         {
-            auto const* const require_gpu = std::getenv( "LTB_VLK_REQUIRE_GPU" );
-            if ( ( nullptr != require_gpu ) && ( std::string_view{ require_gpu } == "1" ) )
+            auto const& error = ( !exporter ) ? exporter.error( ) : importer.error( );
+            if ( gpu_is_required( ) )
             {
-                FAIL( ) << "No device that can share images: " << result.error( ).error_message( );
+                FAIL( ) << "No device that can share images: " << error.error_message( );
             }
-            GTEST_SKIP( ) << "No device that can share images: "
-                          << result.error( ).error_message( );
+            GTEST_SKIP( ) << "No device that can share images: " << error.error_message( );
         }
+        exporter_.emplace( std::move( exporter.value( ) ) );
+        importer_.emplace( std::move( importer.value( ) ) );
     }
 
-    objs::VulkanGpu exporter_ = { };
-    objs::VulkanGpu importer_ = { };
+    // Two separate devices stand in for two processes. Only valid once `SetUp()` has
+    // succeeded (i.e. inside a test that wasn't skipped).
+    std::optional< objs::VulkanGpu > exporter_ = std::nullopt;
+    std::optional< objs::VulkanGpu > importer_ = std::nullopt;
 };
 
 TEST_F( SharedImageTest, CreateFillsInTheInfoAnImporterNeeds )
 {
-    auto image = SharedImage{ exporter_.device( ) };
-    ASSERT_TRUE( image.create( image_settings ).has_value( ) );
+    auto const image = SharedImage::create( exporter_->device( ), image_settings );
+    ASSERT_TRUE( image.has_value( ) ) << image.error( ).error_message( );
 
-    EXPECT_TRUE( image.is_initialized( ) );
-    EXPECT_EQ( image.info( ).settings.extent, image_settings.extent );
-    EXPECT_EQ( image.info( ).settings.format, image_settings.format );
-    EXPECT_GE( image.info( ).allocation_size, image.image( ).memory_requirements( ).size );
+    EXPECT_EQ( image->info( ).settings.extent, image_settings.extent );
+    EXPECT_EQ( image->info( ).settings.format, image_settings.format );
+    EXPECT_GE( image->info( ).allocation_size, image->image( ).memory_requirements( ).size );
 }
 
 TEST_F( SharedImageTest, RejectsInvalidSettingsAndHandles )
 {
-    auto image = SharedImage{ exporter_.device( ) };
-    EXPECT_FALSE( image.create( { .format = vk::Format::eR8G8B8A8Unorm } ).has_value( ) );
-    EXPECT_FALSE( image.export_handle( ).has_value( ) );
-
-    auto imported = SharedImage{ importer_.device( ) };
+    // No extent.
     EXPECT_FALSE(
-        imported.import( { .settings = image_settings }, ipc::NativeHandle{ } ).has_value( )
+        SharedImage::create( exporter_->device( ), { .format = vk::Format::eR8G8B8A8Unorm } )
+            .has_value( )
     );
-    EXPECT_FALSE( imported.is_initialized( ) );
+
+    // No handle.
+    auto const imported = SharedImage::
+        import( importer_->device( ), { .settings = image_settings }, ipc::NativeHandle{ } );
+    EXPECT_FALSE( imported.has_value( ) );
 }
 
 TEST_F( SharedImageTest, ImporterSeesTheExportersPixels )
 {
     constexpr auto pixel = std::array< uint8, 4 >{ 255U, 0U, 255U, 255U };
 
-    auto exported = SharedImage{ exporter_.device( ) };
-    ASSERT_TRUE( exported.create( image_settings ).has_value( ) );
+    auto exported_result = SharedImage::create( exporter_->device( ), image_settings );
+    ASSERT_TRUE( exported_result.has_value( ) ) << exported_result.error( ).error_message( );
+    auto& exported = exported_result.value( );
 
-    auto const cleared = submit_and_wait( exporter_, [ & ]( vk::CommandBuffer const& commands ) {
+    auto const cleared = submit_and_wait( *exporter_, [ & ]( vk::CommandBuffer const& commands ) {
         commands.pipelineBarrier(
             vk::PipelineStageFlagBits::eTopOfPipe,
             vk::PipelineStageFlagBits::eTransfer,
@@ -160,7 +163,7 @@ TEST_F( SharedImageTest, ImporterSeesTheExportersPixels )
                 .setOldLayout( vk::ImageLayout::eTransferDstOptimal )
                 .setNewLayout( vk::ImageLayout::eTransferSrcOptimal )
                 .setSrcAccessMask( vk::AccessFlagBits::eTransferWrite )
-                .setSrcQueueFamilyIndex( graphics_family( exporter_ ) )
+                .setSrcQueueFamilyIndex( graphics_family( *exporter_ ) )
                 .setDstQueueFamilyIndex( vk::QueueFamilyExternal )
         );
     } );
@@ -169,36 +172,41 @@ TEST_F( SharedImageTest, ImporterSeesTheExportersPixels )
     auto handle = exported.export_handle( );
     ASSERT_TRUE( handle.has_value( ) ) << handle.error( ).error_message( );
 
-    auto       imported = SharedImage{ importer_.device( ) };
-    auto const success  = imported.import( exported.info( ), std::move( handle.value( ) ) );
-    ASSERT_TRUE( success.has_value( ) ) << success.error( ).error_message( );
+    auto imported_result = SharedImage::
+        import( importer_->device( ), exported.info( ), std::move( handle.value( ) ) );
+    ASSERT_TRUE( imported_result.has_value( ) ) << imported_result.error( ).error_message( );
+    auto& imported = imported_result.value( );
 
     // Read the pixels back through the importing device.
-    auto readback = Buffer{ importer_.device( ) };
-    ASSERT_TRUE( readback
-                     .initialize( {
-                         .size  = 4U * 4U * pixel.size( ),
-                         .usage = vk::BufferUsageFlagBits::eTransferDst,
-                     } )
-                     .has_value( ) );
-    auto const readback_type = importer_.physical_device( ).find_memory_type_index(
+    auto readback_result = Buffer::create(
+        importer_->device( ),
+        { .size = 4U * 4U * pixel.size( ), .usage = vk::BufferUsageFlagBits::eTransferDst }
+    );
+    ASSERT_TRUE( readback_result.has_value( ) ) << readback_result.error( ).error_message( );
+    auto& readback = readback_result.value( );
+
+    auto const readback_type = importer_->physical_device( ).find_memory_type_index(
         { readback.memory_requirements( ) },
         vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent
     );
     ASSERT_TRUE( readback_type.has_value( ) );
-    auto readback_memory = DeviceMemory{ importer_.device( ) };
-    ASSERT_TRUE( readback_memory
-                     .initialize( {
-                         .allocation_size   = readback.memory_requirements( ).size,
-                         .memory_type_index = readback_type.value( ),
-                     } )
-                     .has_value( ) );
+
+    auto readback_memory_result = DeviceMemory::create(
+        importer_->device( ),
+        {
+            .allocation_size   = readback.memory_requirements( ).size,
+            .memory_type_index = readback_type.value( ),
+        }
+    );
+    ASSERT_TRUE( readback_memory_result.has_value( ) );
+    auto& readback_memory = readback_memory_result.value( );
+
     ASSERT_EQ(
-        importer_.device( ).get( ).bindBufferMemory( readback.get( ), readback_memory.get( ), 0U ),
+        importer_->device( ).get( ).bindBufferMemory( readback.get( ), readback_memory.get( ), 0U ),
         vk::Result::eSuccess
     );
 
-    auto const copied = submit_and_wait( importer_, [ & ]( vk::CommandBuffer const& commands ) {
+    auto const copied = submit_and_wait( *importer_, [ & ]( vk::CommandBuffer const& commands ) {
         commands.pipelineBarrier(
             vk::PipelineStageFlagBits::eTopOfPipe,
             vk::PipelineStageFlagBits::eTransfer,
@@ -212,7 +220,7 @@ TEST_F( SharedImageTest, ImporterSeesTheExportersPixels )
                 .setNewLayout( vk::ImageLayout::eTransferSrcOptimal )
                 .setDstAccessMask( vk::AccessFlagBits::eTransferRead )
                 .setSrcQueueFamilyIndex( vk::QueueFamilyExternal )
-                .setDstQueueFamilyIndex( graphics_family( importer_ ) )
+                .setDstQueueFamilyIndex( graphics_family( *importer_ ) )
         );
         commands.copyImageToBuffer(
             imported.image( ).get( ),

@@ -17,11 +17,8 @@ namespace ltb::window
 class ExternalGlfwWindow : public Window
 {
 public:
-    explicit ExternalGlfwWindow( GLFWwindow* window );
-
-    /// \brief True if the window handle isn't null.
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool override;
+    /// \brief Fails if `window` is null.
+    static auto create( GLFWwindow* window ) -> utils::Result< ExternalGlfwWindow >;
 
     [[nodiscard( "Const getter" )]]
     auto framebuffer_size( ) const -> glm::ivec2 override;
@@ -39,7 +36,9 @@ public:
     auto get( ) const -> GLFWwindow*;
 
 private:
-    GLFWwindow* window_ = nullptr;
+    explicit ExternalGlfwWindow( GLFWwindow* window );
+
+    GLFWwindow* window_;
 };
 
 } // namespace ltb::window

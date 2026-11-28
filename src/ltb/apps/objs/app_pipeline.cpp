@@ -16,21 +16,17 @@
 namespace ltb
 {
 
-ObjsAppPipeline::ObjsAppPipeline(
-    vlk::objs::VulkanGpu&          gpu,
-    vlk::objs::VulkanPresentation& presentation
-)
-    : gpu_( gpu )
-    , presentation_( presentation )
+ObjsAppPipeline::ObjsAppPipeline( vlk::objs::VulkanGraphicsPipeline pipeline )
+    : pipeline_( std::move( pipeline ) )
 {
 }
 
-auto ObjsAppPipeline::initialize( ObjsAppPipelineSettings settings ) -> utils::Result< void >
+auto ObjsAppPipeline::create(
+    vlk::objs::VulkanGpu const&          gpu,
+    vlk::objs::VulkanPresentation const& presentation,
+    ObjsAppPipelineSettings const&       settings
+) -> utils::Result< ObjsAppPipeline >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
     auto shader_modules = std::vector< vlk::ShaderModuleSettings >{
         {
             .spirv_file = vlk::config::spirv_dir_path( ) / "tutorial.vert.spv",
@@ -81,21 +77,27 @@ auto ObjsAppPipeline::initialize( ObjsAppPipelineSettings settings ) -> utils::R
             .setOffset( 0U ),
     };
 
-    LTB_CHECK( pipeline_.initialize( {
-        .shader_modules         = std::move( shader_modules ),
-        .descriptor_set_count   = settings.frame_count,
-        .uniform_binding_sets   = { std::move( uniform_bindings ) },
-        .uniform_push_constants = std::move( uniform_push_constants ),
+    LTB_CHECK(
+        auto pipeline,
+        vlk::objs::VulkanGraphicsPipeline::create(
+            gpu,
+            presentation,
+            {
+                .shader_modules         = std::move( shader_modules ),
+                .descriptor_set_count   = settings.frame_count,
+                .uniform_binding_sets   = { std::move( uniform_bindings ) },
+                .uniform_push_constants = std::move( uniform_push_constants ),
+                .pipeline               = {
+                    .vertex_bindings    = std::move( vertex_bindings ),
+                    .vertex_attributes  = std::move( vertex_attributes ),
+                    .primitive_topology = vk::PrimitiveTopology::eTriangleList,
+                },
+            }
+        )
+    );
 
-        .pipeline = {
-            .vertex_bindings    = std::move( vertex_bindings ),
-            .vertex_attributes  = std::move( vertex_attributes ),
-            .primitive_topology = vk::PrimitiveTopology::eTriangleList,
-        },
-    } ) );
-    LTB_CHECK_VALID( 1UZ == pipeline_.descriptor_sets( ).size( ) );
-
-    auto const& descriptor_sets = pipeline_.descriptor_sets( ).front( ).get( );
+    LTB_CHECK_VALID( 1UZ == pipeline.descriptor_sets( ).size( ) );
+    auto const& descriptor_sets = pipeline.descriptor_sets( ).front( ).get( );
     auto const  frame_count     = settings.frame_count;
     for ( auto frame_index = 0U; frame_index < frame_count; ++frame_index )
     {
@@ -119,26 +121,19 @@ auto ObjsAppPipeline::initialize( ObjsAppPipelineSettings settings ) -> utils::R
                 .setBufferInfo( descriptor_buffer_info ),
         };
 
-        gpu_.device( ).get( ).updateDescriptorSets( descriptor_writes, { } );
+        gpu.device( ).get( ).updateDescriptorSets( descriptor_writes, { } );
     }
 
-    initialized_ = true;
-
-    return utils::success( );
+    return ObjsAppPipeline{ std::move( pipeline ) };
 }
 
-auto ObjsAppPipeline::is_initialized( ) const -> bool
-{
-    return initialized_;
-}
-
-auto ObjsAppPipeline::initialize_mesh(
-    TriangleMesh const& mesh,
-    vlk::CommandPool&   command_pool,
-    vk::Queue const&    queue
+auto ObjsAppPipeline::add_mesh(
+    vlk::objs::VulkanGpu const& gpu,
+    TriangleMesh const&         mesh,
+    vlk::CommandPool const&     command_pool,
+    vk::Queue const&            queue
 ) -> utils::Result< MeshPushConstants* >
 {
-    LTB_CHECK_VALID( command_pool.is_initialized( ) );
     LTB_CHECK_VALID( !mesh.positions.empty( ) );
     LTB_CHECK_VALID( mesh.positions.size( ) == mesh.colors.size( ) );
     LTB_CHECK_VALID( !mesh.indices.empty( ) );
@@ -148,26 +143,34 @@ auto ObjsAppPipeline::initialize_mesh(
     vlk::append_memory_size( vbo_layout, mesh.colors.size( ) * color_size_bytes );
     vlk::append_memory_size( vbo_layout, mesh.indices.size( ) * index_size_bytes );
 
-    auto& mesh_data = mesh_data_.emplace_back( gpu_ );
+    LTB_CHECK(
+        auto vbo,
+        vlk::objs::VulkanBuffer::create(
+            gpu,
+            {
+                .layout             = std::move( vbo_layout ),
+                .buffer_usage       = vk::BufferUsageFlagBits::eVertexBuffer
+                                    | vk::BufferUsageFlagBits::eIndexBuffer
+                                    | vk::BufferUsageFlagBits::eTransferDst,
+                .memory_properties  = vk::MemoryPropertyFlagBits::eDeviceLocal,
+                .store_mapped_value = false,
+            }
+        )
+    );
 
-    LTB_CHECK( mesh_data.vbo.initialize( {
-        .layout             = std::move( vbo_layout ),
-        .buffer_usage       = vk::BufferUsageFlagBits::eVertexBuffer
-                            | vk::BufferUsageFlagBits::eIndexBuffer
-                            | vk::BufferUsageFlagBits::eTransferDst,
-        .memory_properties  = vk::MemoryPropertyFlagBits::eDeviceLocal,
-        .store_mapped_value = false,
-    } ) );
-
-    auto staging_vbo = vlk::objs::VulkanBuffer{ gpu_ };
-
-    LTB_CHECK( staging_vbo.initialize( {
-        .layout       = mesh_data.vbo.layout( ),
-        .buffer_usage = vk::BufferUsageFlagBits::eTransferSrc,
-        .memory_properties
-        = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent,
-        .store_mapped_value = false,
-    } ) );
+    LTB_CHECK(
+        auto staging_vbo,
+        vlk::objs::VulkanBuffer::create(
+            gpu,
+            {
+                .layout             = vbo.layout( ),
+                .buffer_usage       = vk::BufferUsageFlagBits::eTransferSrc,
+                .memory_properties  = vk::MemoryPropertyFlagBits::eHostVisible
+                                    | vk::MemoryPropertyFlagBits::eHostCoherent,
+                .store_mapped_value = false,
+            }
+        )
+    );
 
     auto const host_data = std::array< void const*, 3U >{
         mesh.positions.data( ),
@@ -194,8 +197,10 @@ auto ObjsAppPipeline::initialize_mesh(
     }
     staging_vbo.memory( ).unmap( );
 
-    auto tmp_command_buffer = vlk::CommandBuffer{ gpu_.device( ), command_pool };
-    LTB_CHECK( tmp_command_buffer.initialize( ) );
+    LTB_CHECK(
+        auto const tmp_command_buffer,
+        vlk::CommandBuffer::create( gpu.device( ), command_pool )
+    );
     auto const& command_buffer = tmp_command_buffer.get( );
 
     VK_CHECK( command_buffer.begin(
@@ -204,7 +209,7 @@ auto ObjsAppPipeline::initialize_mesh(
 
     command_buffer.copyBuffer(
         staging_vbo.buffer( ).get( ),
-        mesh_data.vbo.buffer( ).get( ),
+        vbo.buffer( ).get( ),
         { vk::BufferCopy{ }.setSize( staging_vbo.layout( ).total_size ) }
     );
 
@@ -215,7 +220,10 @@ auto ObjsAppPipeline::initialize_mesh(
     VK_CHECK( queue.submit( submit_info, nullptr ) );
     VK_CHECK( queue.waitIdle( ) );
 
-    mesh_data.index_count = static_cast< uint32 >( mesh.indices.size( ) );
+    // Only added once it's complete, so a failure doesn't leave a partial mesh behind.
+    auto& mesh_data
+        = mesh_data_
+              .emplace_back( std::move( vbo ), static_cast< uint32 >( mesh.indices.size( ) ) );
 
     return &mesh_data.push_constants;
 }

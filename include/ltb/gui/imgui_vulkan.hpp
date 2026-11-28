@@ -26,8 +26,8 @@ public:
 using ImguiVulkanHandle = std::unique_ptr< ScopedImguiVulkan >;
 
 auto initialize_imgui_vulkan(
-    vlk::objs::VulkanGpu&          gpu,
-    vlk::objs::VulkanPresentation& presentation
+    vlk::objs::VulkanGpu const&          gpu,
+    vlk::objs::VulkanPresentation const& presentation
 ) -> utils::Result< ImguiVulkanHandle >;
 
 } // namespace ltb::gui

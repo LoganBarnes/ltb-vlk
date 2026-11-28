@@ -24,46 +24,38 @@ enum class DpiFontHandling
     Scale,
 };
 
+/// \brief Sets up ImGui to draw to a GLFW window with Vulkan. ImGui has one global
+///        context, so only one of these can exist at a time.
 class ImguiGlfwVulkanSetup
 {
 public:
-    ImguiGlfwVulkanSetup(
-        window::GlfwWindow&            glfw_window,
-        vlk::objs::VulkanGpu&          gpu,
-        vlk::objs::VulkanPresentation& presentation
-    );
-    ImguiGlfwVulkanSetup(
-        window::GlfwWindow&            glfw_window,
-        vlk::objs::VulkanGpu&          gpu,
-        vlk::objs::VulkanPresentation& presentation,
-        DpiFontHandling                dpi_handling
-    );
+    static auto create(
+        window::GlfwWindow const&            glfw_window,
+        vlk::objs::VulkanGpu const&          gpu,
+        vlk::objs::VulkanPresentation const& presentation,
+        DpiFontHandling                      dpi_handling = DpiFontHandling::Scale
+    ) -> utils::Result< ImguiGlfwVulkanSetup >;
 
-    auto initialize( ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
-
-    auto new_frame( ) -> void;
+    /// \brief Starts an ImGui frame. `presentation` is the one passed to `create()`; its
+    ///        swapchain may have been rebuilt with a different image count since then.
+    auto new_frame( vlk::objs::VulkanPresentation const& presentation ) -> void;
 
     auto render( vk::CommandBuffer const& command_buffer ) -> void;
 
 private:
-    window::GlfwWindow&            glfw_window_;
-    vlk::objs::VulkanGpu&          gpu_;
-    vlk::objs::VulkanPresentation& presentation_;
-    DpiFontHandling                dpi_handling_;
+    ImguiGlfwVulkanSetup(
+        ImguiContextHandle imgui_context,
+        ImguiGlfwHandle    imgui_glfw,
+        ImguiVulkanHandle  imgui_vulkan,
+        uint32             min_image_count
+    );
 
-    /// \brief RAII object to handle ImGui setup and destruction.
-    ImguiContextHandle imgui_context_ = nullptr;
+    // RAII objects that set ImGui up and tear it down again (in reverse order).
+    ImguiContextHandle imgui_context_;
+    ImguiGlfwHandle    imgui_glfw_;
+    ImguiVulkanHandle  imgui_vulkan_;
 
-    /// \brief RAII object to handle ImGui GLFW setup and destruction.
-    ImguiGlfwHandle imgui_glfw_ = nullptr;
-
-    /// \brief RAII object to handle ImGui Vulkan setup and destruction.
-    ImguiVulkanHandle imgui_vulkan_ = nullptr;
-
-    uint32 min_image_count_ = 0U;
+    uint32 min_image_count_;
 
     // True between new_frame() and render(); a skipped render leaves the frame open.
     bool frame_open_ = false;

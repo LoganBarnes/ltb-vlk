@@ -62,26 +62,33 @@ auto find_supported_format(
 
 } // namespace
 
-PhysicalDevice::PhysicalDevice( Instance& instance )
-    : instance_( instance )
+PhysicalDevice::PhysicalDevice(
+    DeviceSettings               settings,
+    vk::PhysicalDevice const     physical_device,
+    std::vector< char const* >   extensions,
+    vk::PhysicalDeviceProperties properties,
+    QueueFamilyMap               queue_families,
+    vk::Format const             depth_image_format
+)
+    : settings_( std::move( settings ) )
+    , physical_device_( physical_device )
+    , extensions_( std::move( extensions ) )
+    , properties_( std::move( properties ) )
+    , queue_families_( std::move( queue_families ) )
+    , unique_queue_families_(
+          queue_families_ | std::views::values | std::ranges::to< std::set >( )
+      )
+    , depth_image_format_( depth_image_format )
 {
 }
 
-auto PhysicalDevice::initialize( DeviceSettings settings, Surface const* const surface )
-    -> utils::Result< void >
+auto PhysicalDevice::create(
+    Instance const&      instance,
+    Surface const* const surface,
+    DeviceSettings       settings
+) -> utils::Result< PhysicalDevice >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( instance_.is_initialized( ) );
-
-    if ( nullptr != surface )
-    {
-        LTB_CHECK_VALID( surface->is_initialized( ) );
-    }
-
-    VK_CHECK( auto const physical_devices, instance_.get( ).enumeratePhysicalDevices( ) );
+    VK_CHECK( auto const physical_devices, instance.get( ).enumeratePhysicalDevices( ) );
     if ( physical_devices.empty( ) )
     {
         return LTB_MAKE_UNEXPECTED_ERROR( "No physical devices found" );
@@ -143,10 +150,11 @@ auto PhysicalDevice::initialize( DeviceSettings settings, Surface const* const s
 
     auto selected_device = sorted_devices.top( );
 
+    auto depth_image_format = vk::Format::eUndefined;
     if ( !settings.preferred_depth_formats.empty( ) )
     {
         LTB_CHECK(
-            depth_image_format_,
+            depth_image_format,
             find_supported_format(
                 selected_device.physical_device,
                 settings.preferred_depth_formats,
@@ -156,24 +164,17 @@ auto PhysicalDevice::initialize( DeviceSettings settings, Surface const* const s
         );
     }
 
-    settings_              = std::move( settings );
-    physical_device_       = selected_device.physical_device;
-    extensions_            = std::move( selected_device.extensions );
-    properties_            = physical_device_.getProperties( );
-    queue_families_        = std::move( selected_device.queue_families );
-    unique_queue_families_ = queue_families_ | std::views::values | std::ranges::to< std::set >( );
+    auto const properties = selected_device.physical_device.getProperties( );
+    spdlog::info( "Selected device {}", std::string( properties.deviceName.data( ) ) );
 
-    spdlog::info(
-        "Selected device {}",
-        std::string( physical_device_.getProperties( ).deviceName.data( ) )
-    );
-
-    return utils::success( );
-}
-
-auto PhysicalDevice::is_initialized( ) const -> bool
-{
-    return nullptr != physical_device_;
+    return PhysicalDevice{
+        std::move( settings ),
+        selected_device.physical_device,
+        std::move( selected_device.extensions ),
+        properties,
+        std::move( selected_device.queue_families ),
+        depth_image_format,
+    };
 }
 
 auto PhysicalDevice::get( ) const -> vk::PhysicalDevice const&

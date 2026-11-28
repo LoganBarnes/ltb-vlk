@@ -16,20 +16,10 @@ namespace ltb::vlk::objs
 namespace
 {
 
+/// \brief A window that can't tell Vulkan which extensions it needs.
 class UnusableWindow : public window::Window
 {
 public:
-    explicit UnusableWindow( bool const initialized )
-        : initialized_( initialized )
-    {
-    }
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool override
-    {
-        return initialized_;
-    }
-
     [[nodiscard( "Const getter" )]]
     auto framebuffer_size( ) const -> glm::ivec2 override
     {
@@ -53,58 +43,26 @@ public:
 
     mutable int extension_requests = 0;
     mutable int surface_requests   = 0;
-
-private:
-    bool initialized_;
 };
-
-TEST( VulkanGpuWindowTest, GpuWithAWindowHasASurfaceBeforeItIsInitialized )
-{
-    auto const window = UnusableWindow{ true };
-    auto const gpu    = VulkanGpu{ window };
-
-    EXPECT_TRUE( gpu.has_surface( ) );
-    EXPECT_FALSE( gpu.surface( ).is_initialized( ) );
-    EXPECT_FALSE( gpu.is_initialized( ) );
-}
-
-TEST( VulkanGpuWindowTest, UninitializedWindowFailsBeforeItIsAskedForAnything )
-{
-    auto const window = UnusableWindow{ false };
-    auto       gpu    = VulkanGpu{ window };
-
-    EXPECT_FALSE( gpu.initialize( { } ).has_value( ) );
-    EXPECT_FALSE( gpu.is_initialized( ) );
-    EXPECT_EQ( window.extension_requests, 0 );
-    EXPECT_EQ( window.surface_requests, 0 );
-}
 
 TEST( VulkanGpuWindowTest, WindowExtensionErrorIsReported )
 {
-    auto const window = UnusableWindow{ true };
-    auto       gpu    = VulkanGpu{ window };
+    auto const window = UnusableWindow{ };
 
-    auto const result = gpu.initialize( { } );
-    ASSERT_FALSE( result.has_value( ) );
+    auto const gpu = VulkanGpu::create( window );
+    ASSERT_FALSE( gpu.has_value( ) );
     EXPECT_NE(
-        result.error( ).error_message( ).find( "This window has no extensions" ),
+        gpu.error( ).error_message( ).find( "This window has no extensions" ),
         std::string::npos
-    ) << result.error( ).error_message( );
+    ) << gpu.error( ).error_message( );
 
-    EXPECT_FALSE( gpu.is_initialized( ) );
     EXPECT_EQ( window.extension_requests, 1 );
     EXPECT_EQ( window.surface_requests, 0 );
 }
 
-TEST( VulkanGpuWindowTest, NullExternalGlfwWindowIsNotInitialized )
+TEST( VulkanGpuWindowTest, ExternalGlfwWindowCannotBeCreatedFromANullHandle )
 {
-    auto const window = window::ExternalGlfwWindow{ nullptr };
-    EXPECT_FALSE( window.is_initialized( ) );
-    EXPECT_EQ( window.get( ), nullptr );
-    EXPECT_EQ( window.framebuffer_size( ), ( glm::ivec2{ 0, 0 } ) );
-
-    auto gpu = VulkanGpu{ window };
-    EXPECT_FALSE( gpu.initialize( { } ).has_value( ) );
+    EXPECT_FALSE( window::ExternalGlfwWindow::create( nullptr ).has_value( ) );
 }
 
 } // namespace

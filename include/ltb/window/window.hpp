@@ -19,15 +19,12 @@ namespace ltb::window
 /// \brief Everything the Vulkan objects need from a window to present to it.
 /// \details Implement this to use a window from any framework (SDL, Qt, a native
 ///          handle, ...). `GlfwWindow` and `ExternalGlfwWindow` are the GLFW versions.
-///          A window has to outlive the objects it is passed to.
+///          A window has to outlive the objects it is passed to, and must not be moved
+///          while they exist (they keep a pointer to it).
 class Window
 {
 public:
     virtual ~Window( ) = default;
-
-    /// \brief True if the window exists and the functions below can be called.
-    [[nodiscard( "Const getter" )]]
-    virtual auto is_initialized( ) const -> bool = 0;
 
     /// \brief The current size of the window's framebuffer in pixels.
     [[nodiscard( "Const getter" )]]

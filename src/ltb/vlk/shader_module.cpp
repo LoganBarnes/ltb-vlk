@@ -15,18 +15,15 @@
 namespace ltb::vlk
 {
 
-ShaderModule::ShaderModule( Device& device )
-    : device_( device )
+ShaderModule::ShaderModule( ShaderModuleSettings settings, vk::UniqueShaderModule shader_module )
+    : settings_( std::move( settings ) )
+    , shader_module_( std::move( shader_module ) )
 {
 }
 
-auto ShaderModule::initialize( ShaderModuleSettings settings ) -> utils::Result< void >
+auto ShaderModule::create( Device const& device, ShaderModuleSettings settings )
+    -> utils::Result< ShaderModule >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
 
     // Embedded code is used as is. Otherwise the code is read from the file.
     auto file_code = std::vector< uint32 >{ };
@@ -47,7 +44,7 @@ auto ShaderModule::initialize( ShaderModuleSettings settings ) -> utils::Result<
     auto const& code = settings.spirv_code.empty( ) ? file_code : settings.spirv_code;
 
     auto const create_info = vk::ShaderModuleCreateInfo{ }.setCode( code );
-    VK_CHECK( auto shader_module, device_.get( ).createShaderModuleUnique( create_info ) );
+    VK_CHECK( auto shader_module, device.get( ).createShaderModuleUnique( create_info ) );
     if ( settings.spirv_code.empty( ) )
     {
         spdlog::debug( "vk::createShaderModuleUnique() for '{}'", settings.spirv_file.string( ) );
@@ -57,15 +54,10 @@ auto ShaderModule::initialize( ShaderModuleSettings settings ) -> utils::Result<
         spdlog::debug( "vk::createShaderModuleUnique() for {} embedded words", code.size( ) );
     }
 
-    settings_      = std::move( settings );
-    shader_module_ = std::move( shader_module );
-
-    return utils::success( );
-}
-
-auto ShaderModule::is_initialized( ) const -> bool
-{
-    return nullptr != shader_module_.get( );
+    return ShaderModule{
+        std::move( settings ),
+        std::move( shader_module ),
+    };
 }
 
 auto ShaderModule::get( ) const -> vk::ShaderModule const&

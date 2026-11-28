@@ -38,12 +38,8 @@ struct Particle
 class ParticlesApp
 {
 public:
-    explicit ParticlesApp( window::GlfwContext& glfw_context, window::GlfwWindow& glfw_window );
-
-    auto initialize( ) -> utils::Result< exec::UpdateLoopStatus >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    /// \brief `window` has to stay where it is for as long as the app exists.
+    static auto create( window::GlfwWindow const& window ) -> utils::Result< ParticlesApp >;
 
     auto fixed_step_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests;
     auto frame_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests;
@@ -54,54 +50,91 @@ public:
     auto clean_up( ) -> utils::Result< void >;
 
 private:
-    window::GlfwContext& glfw_context_;
-    window::GlfwWindow&  glfw_window_;
-
-    vlk::objs::VulkanGpu gpu_                        = { glfw_window_ };
-    vk::Queue            graphics_and_compute_queue_ = nullptr;
-    vk::Queue            present_queue_              = nullptr;
-
-    vlk::objs::VulkanPresentation presentation_ = { gpu_ };
-    gui::ImguiGlfwVulkanSetup     imgui_        = { glfw_window_, gpu_, presentation_ };
-
-    vlk::objs::VulkanComputePipeline compute_              = { gpu_ };
-    vlk::objs::VulkanCommandAndSync  compute_cmd_and_sync_ = { gpu_ };
-    vlk::objs::VulkanBuffer          gpu_particles_        = { gpu_ };
-
-    vlk::objs::VulkanGraphicsPipeline graphics_              = { gpu_, presentation_ };
-    vlk::objs::VulkanCommandAndSync   graphics_cmd_and_sync_ = { gpu_ };
-
-    vlk::objs::VulkanBuffer      camera_ubo_            = { gpu_ };
-    cam::Camera2d                camera_                = { };
-    std::unordered_set< uint32 > camera_frames_updated_ = { };
-
     struct UniformBufferObject
     {
         float32 delta_time = 0.0F;
     };
 
-    UniformBufferObject compute_ubo_ = { };
+    ParticlesApp(
+        vlk::objs::VulkanGpu              gpu,
+        vk::Queue                         graphics_and_compute_queue,
+        vk::Queue                         present_queue,
+        vlk::objs::VulkanPresentation     presentation,
+        gui::ImguiGlfwVulkanSetup         imgui,
+        vlk::objs::VulkanComputePipeline  compute,
+        vlk::objs::VulkanCommandAndSync   compute_cmd_and_sync,
+        vlk::objs::VulkanBuffer           gpu_particles,
+        vlk::objs::VulkanGraphicsPipeline graphics,
+        vlk::objs::VulkanCommandAndSync   graphics_cmd_and_sync,
+        vlk::objs::VulkanBuffer           camera_ubo
+    );
 
-    utils::Timer timer_ = { };
+    // The steps of `create()`, in the order they run.
+    static auto create_compute_pipeline( vlk::objs::VulkanGpu const& gpu )
+        -> utils::Result< vlk::objs::VulkanComputePipeline >;
 
-    bool initialized_ = false;
+    /// \brief Creates the particle buffer (one range per frame in flight) and uploads the
+    ///        initial particles to every range.
+    static auto create_particles(
+        vlk::objs::VulkanGpu const& gpu,
+        vlk::CommandPool const&     command_pool,
+        vk::Queue const&            queue
+    ) -> utils::Result< vlk::objs::VulkanBuffer >;
 
-    std::optional< vk::Semaphore > compute_semaphore_ = std::nullopt;
+    /// \brief Points each frame's compute descriptors at the previous and current ranges.
+    static auto bind_particles(
+        vlk::objs::VulkanGpu const&             gpu,
+        vlk::objs::VulkanComputePipeline const& compute,
+        vlk::objs::VulkanBuffer const&          gpu_particles
+    ) -> utils::Result< void >;
 
-    auto initialize_gpu_presentation( ) -> utils::Result< ParticlesApp* >;
-    auto initialize_compute_pipeline( ) -> utils::Result< ParticlesApp* >;
-    auto initialize_particles( ) -> utils::Result< ParticlesApp* >;
-    auto initialize_display_pipeline( ) -> utils::Result< ParticlesApp* >;
-    auto initialize_camera( ) -> utils::Result< ParticlesApp* >;
+    static auto create_display_pipeline(
+        vlk::objs::VulkanGpu const&          gpu,
+        vlk::objs::VulkanPresentation const& presentation
+    ) -> utils::Result< vlk::objs::VulkanGraphicsPipeline >;
+
+    static auto create_camera_ubo( vlk::objs::VulkanGpu const& gpu )
+        -> utils::Result< vlk::objs::VulkanBuffer >;
+
+    /// \brief Points each frame's display descriptors at its range of the camera buffer.
+    static auto bind_camera(
+        vlk::objs::VulkanGpu const&              gpu,
+        vlk::objs::VulkanGraphicsPipeline const& graphics,
+        vlk::objs::VulkanBuffer const&           camera_ubo
+    ) -> utils::Result< void >;
 
     auto compute( ) -> utils::Result< void >;
     auto record_compute_commands( vlk::objs::FrameInfo const& frame ) -> utils::Result< void >;
 
     auto rebuild_presentation( vlk::objs::Rebuild rebuild ) -> utils::Result< void >;
-
     auto render( ) -> utils::Result< void >;
     auto update_camera_uniforms( vlk::objs::FrameInfo const& frame ) -> utils::Result< void >;
     auto record_render_commands( vlk::objs::FrameInfo const& frame ) -> utils::Result< void >;
+
+    // Declared in dependency order, so they are destroyed in reverse.
+    vlk::objs::VulkanGpu gpu_;
+    vk::Queue            graphics_and_compute_queue_;
+    vk::Queue            present_queue_;
+
+    vlk::objs::VulkanPresentation presentation_;
+    gui::ImguiGlfwVulkanSetup     imgui_;
+
+    vlk::objs::VulkanComputePipeline compute_;
+    vlk::objs::VulkanCommandAndSync  compute_cmd_and_sync_;
+    vlk::objs::VulkanBuffer          gpu_particles_;
+
+    vlk::objs::VulkanGraphicsPipeline graphics_;
+    vlk::objs::VulkanCommandAndSync   graphics_cmd_and_sync_;
+
+    vlk::objs::VulkanBuffer      camera_ubo_;
+    cam::Camera2d                camera_                = { };
+    std::unordered_set< uint32 > camera_frames_updated_ = { };
+
+    UniformBufferObject compute_ubo_ = { };
+
+    utils::Timer timer_ = { };
+
+    std::optional< vk::Semaphore > compute_semaphore_ = std::nullopt;
 };
 
 } // namespace ltb

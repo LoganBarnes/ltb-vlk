@@ -12,13 +12,6 @@ namespace ltb
 class HeadlessApp
 {
 public:
-    explicit HeadlessApp( );
-
-    auto initialize( ) -> utils::Result< exec::UpdateLoopStatus >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
-
     auto fixed_step_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests;
     auto frame_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests;
 

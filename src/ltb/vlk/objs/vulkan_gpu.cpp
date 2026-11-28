@@ -17,56 +17,82 @@
 namespace ltb::vlk::objs
 {
 
-VulkanGpu::VulkanGpu( ) = default;
-
-VulkanGpu::VulkanGpu( window::Window const& window )
-    : window_( &window )
+namespace
 {
-    surface_.emplace( window, instance_ );
+
+/// \brief Presentation extensions require a surface so they can't be enabled without one.
+struct IsPresentationExtension
+{
+    auto operator( )( char const* const extension ) const -> bool
+    {
+        auto const name = std::string_view{ extension };
+        return ( name == VK_KHR_SWAPCHAIN_EXTENSION_NAME )
+            || ( name == VK_KHR_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME );
+    }
+};
+
+} // namespace
+
+VulkanGpu::VulkanGpu(
+    Instance                 instance,
+    std::optional< Surface > surface,
+    Device                   device,
+    DescriptorPool           descriptor_pool
+)
+    : instance_( std::move( instance ) )
+    , surface_( std::move( surface ) )
+    , device_( std::move( device ) )
+    , descriptor_pool_( std::move( descriptor_pool ) )
+{
 }
 
-auto VulkanGpu::initialize( VulkanGpuSettings settings ) -> utils::Result< void >
+auto VulkanGpu::create( VulkanGpuSettings settings ) -> utils::Result< VulkanGpu >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
+    return VulkanGpu::create( nullptr, std::move( settings ) );
+}
 
-    if ( this->has_surface( ) )
-    {
-        LTB_CHECK_VALID( window_->is_initialized( ) );
+auto VulkanGpu::create( window::Window const& window, VulkanGpuSettings settings )
+    -> utils::Result< VulkanGpu >
+{
+    return VulkanGpu::create( &window, std::move( settings ) );
+}
 
-        LTB_CHECK( instance_.initialize( std::move( settings.instance ), window_ ) );
-        LTB_CHECK( surface_->initialize( ) );
-        LTB_CHECK(
-            physical_device_.initialize( std::move( settings.device ), &surface_.value( ) )
-        );
+auto VulkanGpu::create( window::Window const* const window, VulkanGpuSettings settings )
+    -> utils::Result< VulkanGpu >
+{
+    LTB_CHECK( auto instance, Instance::create( std::move( settings.instance ), window ) );
+
+    auto surface = std::optional< Surface >{ };
+    if ( nullptr != window )
+    {
+        LTB_CHECK( surface, Surface::create( instance, *window ) );
     }
     else
     {
-        // Presentation extensions require a surface so they can't be enabled without one.
-        auto const is_presentation_extension = []( char const* const extension ) {
-            auto const name = std::string_view{ extension };
-            return ( name == VK_KHR_SWAPCHAIN_EXTENSION_NAME )
-                || ( name == VK_KHR_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME );
-        };
-        std::erase_if( settings.device.extensions, is_presentation_extension );
-        std::erase_if( settings.device.optional_extensions, is_presentation_extension );
-
-        LTB_CHECK( instance_.initialize( std::move( settings.instance ), nullptr ) );
-        LTB_CHECK( physical_device_.initialize( std::move( settings.device ), nullptr ) );
+        std::erase_if( settings.device.extensions, IsPresentationExtension{ } );
+        std::erase_if( settings.device.optional_extensions, IsPresentationExtension{ } );
     }
-    LTB_CHECK( device_.initialize( ) );
-    LTB_CHECK( descriptor_pool_.initialize( std::move( settings.descriptor_pool ) ) );
 
-    initialized_ = true;
+    LTB_CHECK(
+        auto physical_device,
+        PhysicalDevice::create(
+            instance,
+            surface.has_value( ) ? &surface.value( ) : nullptr,
+            std::move( settings.device )
+        )
+    );
+    LTB_CHECK( auto device, Device::create( std::move( physical_device ) ) );
+    LTB_CHECK(
+        auto descriptor_pool,
+        DescriptorPool::create( device, std::move( settings.descriptor_pool ) )
+    );
 
-    return utils::success( );
-}
-
-auto VulkanGpu::is_initialized( ) const -> bool
-{
-    return initialized_;
+    return VulkanGpu{
+        std::move( instance ),
+        std::move( surface ),
+        std::move( device ),
+        std::move( descriptor_pool ),
+    };
 }
 
 auto VulkanGpu::instance( ) const -> Instance const&
@@ -96,12 +122,7 @@ auto VulkanGpu::surface( ) -> Surface&
 
 auto VulkanGpu::physical_device( ) const -> PhysicalDevice const&
 {
-    return physical_device_;
-}
-
-auto VulkanGpu::physical_device( ) -> PhysicalDevice&
-{
-    return physical_device_;
+    return device_.physical_device( );
 }
 
 auto VulkanGpu::device( ) const -> Device const&

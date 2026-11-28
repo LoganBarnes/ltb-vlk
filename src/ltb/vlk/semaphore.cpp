@@ -13,38 +13,27 @@
 namespace ltb::vlk
 {
 
-Semaphore::Semaphore( Device& device )
-    : device_( device )
+Semaphore::Semaphore( SemaphoreSettings settings, vk::UniqueSemaphore semaphore )
+    : settings_( std::move( settings ) )
+    , semaphore_( std::move( semaphore ) )
 {
 }
 
-auto Semaphore::initialize( ) -> utils::Result< void >
+auto Semaphore::create( Device const& device, SemaphoreSettings const settings )
+    -> utils::Result< Semaphore >
 {
-    return this->initialize( settings_ );
+    return Semaphore::create( device.get( ), settings );
 }
 
-auto Semaphore::initialize( SemaphoreSettings const settings ) -> utils::Result< void >
+auto Semaphore::create( vk::Device const device, SemaphoreSettings const settings )
+    -> utils::Result< Semaphore >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
-
     auto const semaphore_info = vk::SemaphoreCreateInfo{ }.setFlags( settings.flags );
 
-    VK_CHECK( auto semaphore, device_.get( ).createSemaphoreUnique( semaphore_info ) );
+    VK_CHECK( auto semaphore, device.createSemaphoreUnique( semaphore_info ) );
     spdlog::debug( "vk::createSemaphoreUnique()" );
 
-    settings_  = settings;
-    semaphore_ = std::move( semaphore );
-
-    return utils::success( );
-}
-
-auto Semaphore::is_initialized( ) const -> bool
-{
-    return nullptr != semaphore_.get( );
+    return Semaphore{ settings, std::move( semaphore ) };
 }
 
 auto Semaphore::get( ) const -> vk::Semaphore const&

@@ -19,8 +19,8 @@ namespace ltb
 {
 struct ObjsAppPipelineSettings
 {
-    uint32                   frame_count = 0U;
-    vlk::objs::VulkanBuffer& camera_ubo;
+    uint32                         frame_count = 0U;
+    vlk::objs::VulkanBuffer const& camera_ubo;
 };
 
 class ObjsAppPipeline
@@ -50,17 +50,19 @@ public:
         glm::mat4 transform = glm::identity< glm::mat4 >( );
     };
 
-    ObjsAppPipeline( vlk::objs::VulkanGpu& gpu, vlk::objs::VulkanPresentation& presentation );
+    static auto create(
+        vlk::objs::VulkanGpu const&          gpu,
+        vlk::objs::VulkanPresentation const& presentation,
+        ObjsAppPipelineSettings const&       settings
+    ) -> utils::Result< ObjsAppPipeline >;
 
-    auto initialize( ObjsAppPipelineSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
-
-    auto initialize_mesh(
-        TriangleMesh const& mesh,
-        vlk::CommandPool&   command_pool,
-        vk::Queue const&    queue
+    /// \brief Uploads a mesh to the GPU so `draw_meshes()` renders it. The returned push
+    ///        constants stay valid (and can be changed) for as long as this object exists.
+    auto add_mesh(
+        vlk::objs::VulkanGpu const& gpu,
+        TriangleMesh const&         mesh,
+        vlk::CommandPool const&     command_pool,
+        vk::Queue const&            queue
     ) -> utils::Result< MeshPushConstants* >;
 
     auto draw_meshes( vlk::objs::FrameInfo const& frame ) -> utils::Result< void >;
@@ -70,25 +72,18 @@ public:
     auto pipeline( ) -> vlk::objs::VulkanGraphicsPipeline&;
 
 private:
-    vlk::objs::VulkanGpu&          gpu_;
-    vlk::objs::VulkanPresentation& presentation_;
-
-    vlk::objs::VulkanGraphicsPipeline pipeline_ = { gpu_, presentation_ };
-
-    bool initialized_ = false;
-
     struct MeshAndUniforms
     {
         vlk::objs::VulkanBuffer vbo;
         uint32                  index_count    = 0U;
         MeshPushConstants       push_constants = { };
-
-        explicit MeshAndUniforms( vlk::objs::VulkanGpu& gpu )
-            : vbo( gpu )
-        {
-        }
     };
 
+    explicit ObjsAppPipeline( vlk::objs::VulkanGraphicsPipeline pipeline );
+
+    vlk::objs::VulkanGraphicsPipeline pipeline_;
+
+    // A list, so the push constants `add_mesh()` hands out stay where they are.
     std::list< MeshAndUniforms > mesh_data_ = { };
 
     auto draw_mesh( MeshAndUniforms const& mesh_data, vlk::objs::FrameInfo const& frame )

@@ -36,8 +36,8 @@ auto external_memory_device_extensions( ) -> std::vector< char const* >
     return { VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME };
 }
 
-auto import_memory( DeviceMemory& memory, DeviceMemorySettings settings, ipc::NativeHandle& handle )
-    -> utils::Result< void >
+auto import_memory( Device const& device, DeviceMemorySettings settings, ipc::NativeHandle& handle )
+    -> utils::Result< DeviceMemory >
 {
     auto const import_info = vk::ImportMemoryWin32HandleInfoKHR{ }
                                  .setHandleType( external_memory_handle_type( ) )
@@ -46,13 +46,11 @@ auto import_memory( DeviceMemory& memory, DeviceMemorySettings settings, ipc::Na
 
     // Unlike file descriptors, importing an NT handle doesn't give it to Vulkan: the caller
     // still owns it and closes it (WinHandle does when it goes out of scope).
-    return memory.initialize( settings );
+    return DeviceMemory::create( device, settings );
 }
 
-auto export_memory( Device const& device, DeviceMemory const& memory )
-    -> utils::Result< ipc::NativeHandle >
+auto export_memory( DeviceMemory const& memory ) -> utils::Result< ipc::NativeHandle >
 {
-    LTB_CHECK_VALID( memory.is_initialized( ) );
     LTB_CHECK_VALID(
         static_cast< bool >(
             memory.settings( ).export_handle_types & external_memory_handle_type( )
@@ -62,7 +60,7 @@ auto export_memory( Device const& device, DeviceMemory const& memory )
 
     // An extension function, so it isn't exported by the Vulkan loader and must be looked up.
     auto const get_memory_win32_handle = reinterpret_cast< PFN_vkGetMemoryWin32HandleKHR >(
-        device.get( ).getProcAddr( "vkGetMemoryWin32HandleKHR" )
+        memory.device( ).getProcAddr( "vkGetMemoryWin32HandleKHR" )
     );
     LTB_CHECK_VALID(
         get_memory_win32_handle,
@@ -75,7 +73,7 @@ auto export_memory( Device const& device, DeviceMemory const& memory )
 
     auto       handle = HANDLE{ nullptr };
     auto const result = vk::Result{ get_memory_win32_handle(
-        device.get( ),
+        memory.device( ),
         reinterpret_cast< VkMemoryGetWin32HandleInfoKHR const* >( &handle_info ),
         &handle
     ) };

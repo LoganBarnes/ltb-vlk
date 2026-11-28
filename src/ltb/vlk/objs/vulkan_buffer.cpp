@@ -10,77 +10,64 @@
 namespace ltb::vlk::objs
 {
 
-VulkanBuffer::VulkanBuffer( VulkanGpu& gpu )
-    : gpu_( gpu )
+VulkanBuffer::VulkanBuffer(
+    MemoryLayout layout,
+    Buffer       buffer,
+    DeviceMemory memory,
+    uint8* const mapped_data
+)
+    : layout_( std::move( layout ) )
+    , buffer_( std::move( buffer ) )
+    , memory_( std::move( memory ) )
+    , mapped_data_( mapped_data )
 {
 }
 
-auto VulkanBuffer::initialize( VulkanBufferSettings settings ) -> utils::Result< void >
+auto VulkanBuffer::create( VulkanGpu const& gpu, VulkanBufferSettings settings )
+    -> utils::Result< VulkanBuffer >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( gpu_.is_initialized( ) );
+    auto const& device = gpu.device( );
 
-    LTB_CHECK( buffer_.initialize( {
-        .flags        = settings.buffer_flags,
-        .size         = settings.layout.total_size,
-        .usage        = settings.buffer_usage,
-        .sharing_mode = settings.buffer_sharing_mode,
-    } ) );
-
-    // Undo any partial initialization on failure so initialize() can be retried.
-    if ( auto result = this->initialize_resources( settings ); !result )
-    {
-        this->reset( );
-        return result;
-    }
-
-    initialized_ = true;
-
-    return utils::success( );
-}
-
-auto VulkanBuffer::initialize_resources( VulkanBufferSettings& settings ) -> utils::Result< void >
-{
     LTB_CHECK(
-        auto const memory_range,
-        initialize_memory_chunk(
-            memory_,
-            gpu_.physical_device( ),
-            buffer_.memory_requirements( ),
+        auto buffer,
+        Buffer::create(
+            device,
+            {
+                .flags        = settings.buffer_flags,
+                .size         = settings.layout.total_size,
+                .usage        = settings.buffer_usage,
+                .sharing_mode = settings.buffer_sharing_mode,
+            }
+        )
+    );
+
+    LTB_CHECK(
+        auto chunk,
+        allocate_memory_chunk(
+            device,
+            { buffer.memory_requirements( ) },
             settings.memory_properties
         )
     );
+    auto const& memory_range = chunk.layout.ranges.front( );
     LTB_CHECK_VALID( settings.layout.total_size <= memory_range.size );
 
-    VK_CHECK( gpu_.device( )
-                  .get( )
-                  .bindBufferMemory( buffer_.get( ), memory_.get( ), memory_range.offset ) );
+    VK_CHECK(
+        device.get( ).bindBufferMemory( buffer.get( ), chunk.memory.get( ), memory_range.offset )
+    );
 
+    auto* mapped_data = static_cast< uint8* >( nullptr );
     if ( settings.store_mapped_value )
     {
-        LTB_CHECK( mapped_data_, memory_.map( memory_range, { } ) );
+        LTB_CHECK( mapped_data, chunk.memory.map( memory_range, { } ) );
     }
 
-    layout_ = std::move( settings.layout );
-
-    return utils::success( );
-}
-
-auto VulkanBuffer::is_initialized( ) const -> bool
-{
-    return initialized_;
-}
-
-auto VulkanBuffer::reset( ) -> void
-{
-    memory_.reset( );
-    buffer_.reset( );
-    layout_      = { };
-    mapped_data_ = nullptr;
-    initialized_ = false;
+    return VulkanBuffer{
+        std::move( settings.layout ),
+        std::move( buffer ),
+        std::move( chunk.memory ),
+        mapped_data,
+    };
 }
 
 auto VulkanBuffer::layout( ) const -> MemoryLayout const&

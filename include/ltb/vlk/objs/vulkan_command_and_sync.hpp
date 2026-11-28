@@ -64,17 +64,14 @@ enum class SwapchainStatus
 class VulkanCommandAndSync
 {
 public:
-    explicit( false ) VulkanCommandAndSync( VulkanGpu& gpu );
-
-    auto initialize( VulkanCommandAndSyncSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create( VulkanGpu const& gpu, VulkanCommandAndSyncSettings settings )
+        -> utils::Result< VulkanCommandAndSync >;
 
     /// \brief Waits for this frame slot's previous work, then acquires the next swapchain image.
     ///
     /// Returns `std::nullopt` if the swapchain is out of date; rebuild it (e.g.
-    /// `VulkanPresentation::rebuild( { .rebuild = Rebuild::Always } )`) and try again next frame.
+    /// `VulkanPresentation::rebuild( gpu, { .rebuild = Rebuild::Always } )`) and try again next
+    /// frame.
     ///
     /// If a frame is returned, its `image_semaphore` will be signaled, so the frame must be
     /// submitted with `end_frame`. An error between `start_frame` and `end_frame` leaves the
@@ -137,19 +134,27 @@ public:
     auto image_semaphores( ) -> std::vector< Semaphore >&;
 
 private:
-    VulkanGpu& gpu_;
+    VulkanCommandAndSync(
+        vk::Device                   device,
+        CommandPool                  command_pool,
+        std::vector< CommandBuffer > command_buffers,
+        std::vector< Fence >         frame_fences,
+        std::vector< Semaphore >     frame_semaphores,
+        std::vector< Semaphore >     image_semaphores
+    );
 
-    CommandPool command_pool_ = { gpu_.device( ), gpu_.physical_device( ) };
+    /// \brief The device everything here was created from (not owned).
+    vk::Device device_;
 
-    std::vector< CommandBuffer > command_buffers_  = { };
-    std::vector< Fence >         frame_fences_     = { };
-    std::vector< Semaphore >     frame_semaphores_ = { };
+    // The command buffers are destroyed before their pool (member order).
+    CommandPool                  command_pool_;
+    std::vector< CommandBuffer > command_buffers_;
+    std::vector< Fence >         frame_fences_;
+    std::vector< Semaphore >     frame_semaphores_;
 
     uint32 frame_index_ = 0U;
 
-    std::vector< Semaphore > image_semaphores_ = { };
-
-    bool initialized_ = false;
+    std::vector< Semaphore > image_semaphores_;
 };
 
 } // namespace ltb::vlk::objs

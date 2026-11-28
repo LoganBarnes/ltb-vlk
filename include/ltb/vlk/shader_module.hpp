@@ -31,12 +31,8 @@ struct ShaderModuleSettings
 class ShaderModule
 {
 public:
-    explicit( false ) ShaderModule( Device& device );
-
-    auto initialize( ShaderModuleSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create( Device const& device, ShaderModuleSettings settings )
+        -> utils::Result< ShaderModule >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::ShaderModule const&;
@@ -49,10 +45,10 @@ public:
     auto get_shader_stage_create_info( ) const -> vk::PipelineShaderStageCreateInfo;
 
 private:
-    Device& device_;
+    ShaderModule( ShaderModuleSettings settings, vk::UniqueShaderModule shader_module );
 
-    ShaderModuleSettings   settings_      = { };
-    vk::UniqueShaderModule shader_module_ = { };
+    ShaderModuleSettings   settings_;
+    vk::UniqueShaderModule shader_module_;
 };
 
 struct GetShaderStageCreateInfo

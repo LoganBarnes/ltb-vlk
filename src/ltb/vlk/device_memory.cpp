@@ -45,17 +45,29 @@ struct AppendMemoryRange
 
 } // namespace
 
-DeviceMemory::DeviceMemory( Device& device )
-    : device_( device )
+DeviceMemory::DeviceMemory( DeviceMemorySettings settings, vk::UniqueDeviceMemory device_memory )
+    : settings_( std::move( settings ) )
+    , device_memory_( std::move( device_memory ) )
 {
 }
 
 DeviceMemory::DeviceMemory( DeviceMemory&& other ) noexcept
-    : device_( other.device_ )
-    , settings_( std::exchange( other.settings_, { } ) )
+    : settings_( std::exchange( other.settings_, { } ) )
     , device_memory_( std::move( other.device_memory_ ) )
     , mapped_( std::exchange( other.mapped_, false ) )
 {
+}
+
+auto DeviceMemory::operator=( DeviceMemory&& other ) noexcept -> DeviceMemory&
+{
+    if ( this != &other )
+    {
+        this->unmap( );
+        settings_      = std::exchange( other.settings_, { } );
+        device_memory_ = std::move( other.device_memory_ );
+        mapped_        = std::exchange( other.mapped_, false );
+    }
+    return *this;
 }
 
 DeviceMemory::~DeviceMemory( )
@@ -63,14 +75,9 @@ DeviceMemory::~DeviceMemory( )
     this->unmap( );
 }
 
-auto DeviceMemory::initialize( DeviceMemorySettings const settings ) -> utils::Result< void >
+auto DeviceMemory::create( Device const& device, DeviceMemorySettings const settings )
+    -> utils::Result< DeviceMemory >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
-
     auto alloc_info = vk::MemoryAllocateInfo{ }
                           .setPNext( settings.p_next )
                           .setAllocationSize( settings.allocation_size )
@@ -101,18 +108,10 @@ auto DeviceMemory::initialize( DeviceMemorySettings const settings ) -> utils::R
         prepend( dedicated_info );
     }
 
-    VK_CHECK( auto memory, device_.get( ).allocateMemoryUnique( alloc_info ) );
+    VK_CHECK( auto memory, device.get( ).allocateMemoryUnique( alloc_info ) );
     spdlog::debug( "vk::allocateMemoryUnique()" );
 
-    settings_      = settings;
-    device_memory_ = std::move( memory );
-
-    return utils::success( );
-}
-
-auto DeviceMemory::is_initialized( ) const -> bool
-{
-    return nullptr != device_memory_.get( );
+    return DeviceMemory{ settings, std::move( memory ) };
 }
 
 auto DeviceMemory::get( ) const -> vk::DeviceMemory const&
@@ -125,11 +124,9 @@ auto DeviceMemory::get( ) -> vk::DeviceMemory&
     return device_memory_.get( );
 }
 
-auto DeviceMemory::reset( ) -> void
+auto DeviceMemory::device( ) const -> vk::Device
 {
-    this->unmap( );
-    device_memory_ = { };
-    settings_      = { };
+    return device_memory_.getOwner( );
 }
 
 auto DeviceMemory::settings( ) const -> DeviceMemorySettings const&
@@ -160,12 +157,12 @@ auto DeviceMemory::map( MemoryRange const& range ) -> utils::Result< uint8* >
 auto DeviceMemory::map( MemoryRange const& range, vk::MemoryMapFlags flags )
     -> utils::Result< uint8* >
 {
-    LTB_CHECK_VALID( this->is_initialized( ) );
     LTB_CHECK_VALID( !this->mapped_ );
 
     VK_CHECK(
         auto* const data,
-        device_.get( ).mapMemory( device_memory_.get( ), range.offset, range.size, flags )
+        device_memory_.getOwner( )
+            .mapMemory( device_memory_.get( ), range.offset, range.size, flags )
     );
 
     mapped_ = true;
@@ -177,7 +174,7 @@ auto DeviceMemory::unmap( ) -> void
 {
     if ( this->mapped_ )
     {
-        device_.get( ).unmapMemory( device_memory_.get( ) );
+        device_memory_.getOwner( ).unmapMemory( device_memory_.get( ) );
         mapped_ = false;
     }
 }
@@ -185,7 +182,6 @@ auto DeviceMemory::unmap( ) -> void
 auto DeviceMemory::export_fd( vk::ExternalMemoryHandleTypeFlagBits const type ) const
     -> utils::Result< int >
 {
-    LTB_CHECK_VALID( this->is_initialized( ) );
     LTB_CHECK_VALID(
         static_cast< bool >( settings_.export_handle_types & type ),
         "memory wasn't allocated with this export handle type"
@@ -193,7 +189,7 @@ auto DeviceMemory::export_fd( vk::ExternalMemoryHandleTypeFlagBits const type ) 
 
     // An extension function, so it isn't exported by the Vulkan loader and must be looked up.
     auto const get_memory_fd = reinterpret_cast< PFN_vkGetMemoryFdKHR >(
-        device_.get( ).getProcAddr( "vkGetMemoryFdKHR" )
+        device_memory_.getOwner( ).getProcAddr( "vkGetMemoryFdKHR" )
     );
     LTB_CHECK_VALID( get_memory_fd, "VK_KHR_external_memory_fd isn't enabled on the device" );
 
@@ -202,7 +198,7 @@ auto DeviceMemory::export_fd( vk::ExternalMemoryHandleTypeFlagBits const type ) 
 
     auto       fd     = -1;
     auto const result = vk::Result{ get_memory_fd(
-        device_.get( ),
+        device_memory_.getOwner( ),
         reinterpret_cast< VkMemoryGetFdInfoKHR const* >( &fd_info ),
         &fd
     ) };

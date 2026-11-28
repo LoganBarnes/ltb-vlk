@@ -14,45 +14,36 @@
 namespace ltb::vlk
 {
 
-CommandBuffer::CommandBuffer( Device& device, CommandPool& command_pool )
-    : device_( device )
-    , command_pool_( command_pool )
+CommandBuffer::CommandBuffer(
+    CommandBufferSettings   settings,
+    vk::UniqueCommandBuffer command_buffer
+)
+    : settings_( std::move( settings ) )
+    , command_buffer_( std::move( command_buffer ) )
 {
 }
 
-auto CommandBuffer::initialize( ) -> utils::Result< void >
+auto CommandBuffer::create(
+    Device const&               device,
+    CommandPool const&          command_pool,
+    CommandBufferSettings const settings
+) -> utils::Result< CommandBuffer >
 {
-    return this->initialize( settings_ );
-}
-
-auto CommandBuffer::initialize( CommandBufferSettings const settings ) -> utils::Result< void >
-{
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
-    LTB_CHECK_VALID( command_pool_.is_initialized( ) );
 
     auto const command_buffer_info = vk::CommandBufferAllocateInfo{ }
-                                         .setCommandPool( command_pool_.get( ) )
+                                         .setCommandPool( command_pool.get( ) )
                                          .setLevel( settings.level )
                                          .setCommandBufferCount( 1U );
     VK_CHECK(
         auto command_buffers,
-        device_.get( ).allocateCommandBuffersUnique( command_buffer_info )
+        device.get( ).allocateCommandBuffersUnique( command_buffer_info )
     );
     spdlog::debug( "vk::createCommandBufferUnique()" );
 
-    settings_       = settings;
-    command_buffer_ = std::move( command_buffers.front( ) );
-
-    return utils::success( );
-}
-
-auto CommandBuffer::is_initialized( ) const -> bool
-{
-    return nullptr != command_buffer_.get( );
+    return CommandBuffer{
+        settings,
+        std::move( command_buffers.front( ) ),
+    };
 }
 
 auto CommandBuffer::get( ) const -> vk::CommandBuffer const&

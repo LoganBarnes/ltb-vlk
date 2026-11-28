@@ -45,18 +45,11 @@ struct ImageSettings
 class Image
 {
 public:
-    explicit( false ) Image( Device& device );
-
-    auto initialize( ImageSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create( Device const& device, ImageSettings settings ) -> utils::Result< Image >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::Image const&;
     auto get( ) -> vk::Image&;
-
-    auto reset( ) -> void;
 
     [[nodiscard( "Const getter" )]]
     auto settings( ) const -> ImageSettings const&;
@@ -65,11 +58,15 @@ public:
     auto memory_requirements( ) const -> vk::MemoryRequirements const&;
 
 private:
-    Device& device_;
+    Image(
+        ImageSettings          settings,
+        vk::UniqueImage        image,
+        vk::MemoryRequirements memory_requirements
+    );
 
-    ImageSettings          settings_            = { };
-    vk::UniqueImage        image_               = { };
-    vk::MemoryRequirements memory_requirements_ = { };
+    ImageSettings          settings_;
+    vk::UniqueImage        image_;
+    vk::MemoryRequirements memory_requirements_;
 };
 
 } // namespace ltb::vlk

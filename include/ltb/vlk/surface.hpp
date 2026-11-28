@@ -12,29 +12,27 @@
 namespace ltb::vlk
 {
 
+/// \brief A surface that presents to a window. The window has to stay where it is (not be
+///        moved or destroyed) for as long as the surface exists.
 class Surface
 {
 public:
-    /// \brief A surface that presents to `window`, which has to outlive the surface.
-    Surface( window::Window const& window, Instance& instance );
-
-    auto initialize( ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create( Instance const& instance, window::Window const& window )
+        -> utils::Result< Surface >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::SurfaceKHR const&;
     auto get( ) -> vk::SurfaceKHR&;
 
+    /// \brief The current size of the window's framebuffer.
     [[nodiscard( "Const getter" )]]
     auto framebuffer_size( ) const -> vk::Extent2D;
 
 private:
-    window::Window const& window_;
-    Instance&             instance_;
+    Surface( window::Window const& window, vk::UniqueSurfaceKHR surface );
 
-    vk::UniqueSurfaceKHR surface_ = { };
+    window::Window const* window_;
+    vk::UniqueSurfaceKHR  surface_;
 };
 
 } // namespace ltb::vlk

@@ -8,7 +8,8 @@
 #include "ltb/exec/update_loop.hpp"
 #include "ltb/vlk/objs/vulkan_buffer.hpp"
 #include "ltb/vlk/objs/vulkan_command_and_sync.hpp"
-#include "ltb/window/glfw_window.hpp"
+#include "ltb/vlk/objs/vulkan_presentation.hpp"
+#include "ltb/window/window.hpp"
 
 namespace ltb
 {
@@ -17,12 +18,8 @@ class ObjsApp
 
 {
 public:
-    explicit ObjsApp( window::GlfwContext& glfw_context, window::GlfwWindow& glfw_window );
-
-    auto initialize( ) -> utils::Result< exec::UpdateLoopStatus >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    /// \brief `window` has to stay where it is for as long as the app exists.
+    static auto create( window::Window const& window ) -> utils::Result< ObjsApp >;
 
     auto fixed_step_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests;
     auto frame_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests;
@@ -31,34 +28,35 @@ public:
     auto clean_up( ) -> utils::Result< void >;
 
 private:
-    window::GlfwContext& glfw_context_;
-    window::GlfwWindow&  glfw_window_;
-
-    vlk::objs::VulkanGpu          gpu_            = { glfw_window_ };
-    vk::Queue                     graphics_queue_ = nullptr;
-    vk::Queue                     present_queue_  = nullptr;
-    vlk::objs::VulkanPresentation presentation_   = { gpu_ };
-
-    vlk::objs::VulkanBuffer         camera_ubo_   = { gpu_ };
-    ObjsAppPipeline                 graphics_     = { gpu_, presentation_ };
-    vlk::objs::VulkanCommandAndSync cmd_and_sync_ = { gpu_ };
-
-    ObjsAppPipeline::MeshPushConstants* top_model_uniforms_    = nullptr;
-    ObjsAppPipeline::MeshPushConstants* bottom_model_uniforms_ = nullptr;
-
-    bool initialized_ = false;
-
-    auto initialize_gpu_presentation( ) -> utils::Result< ObjsApp* >;
-    auto initialize_camera_buffers( ) -> utils::Result< ObjsApp* >;
-    auto initialize_graphics( ) -> utils::Result< ObjsApp* >;
-    auto initialize_command_and_sync( ) -> utils::Result< ObjsApp* >;
-    auto set_camera_buffers( ) -> utils::Result< ObjsApp* >;
-    auto initialize_vertex_buffer( ) -> utils::Result< ObjsApp* >;
+    ObjsApp(
+        vlk::objs::VulkanGpu                gpu,
+        vk::Queue                           graphics_queue,
+        vk::Queue                           present_queue,
+        vlk::objs::VulkanPresentation       presentation,
+        vlk::objs::VulkanBuffer             camera_ubo,
+        ObjsAppPipeline                     graphics,
+        vlk::objs::VulkanCommandAndSync     cmd_and_sync,
+        ObjsAppPipeline::MeshPushConstants* top_model_uniforms,
+        ObjsAppPipeline::MeshPushConstants* bottom_model_uniforms
+    );
 
     auto rebuild_presentation( vlk::objs::Rebuild rebuild ) -> utils::Result< void >;
-
     auto render( ) -> utils::Result< void >;
     auto record_render_commands( vlk::objs::FrameInfo const& frame ) -> utils::Result< void >;
+
+    // Declared in dependency order, so they are destroyed in reverse.
+    vlk::objs::VulkanGpu          gpu_;
+    vk::Queue                     graphics_queue_;
+    vk::Queue                     present_queue_;
+    vlk::objs::VulkanPresentation presentation_;
+
+    vlk::objs::VulkanBuffer         camera_ubo_;
+    ObjsAppPipeline                 graphics_;
+    vlk::objs::VulkanCommandAndSync cmd_and_sync_;
+
+    // Owned by `graphics_`.
+    ObjsAppPipeline::MeshPushConstants* top_model_uniforms_;
+    ObjsAppPipeline::MeshPushConstants* bottom_model_uniforms_;
 };
 
 } // namespace ltb

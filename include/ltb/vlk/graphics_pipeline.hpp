@@ -71,35 +71,26 @@ struct GraphicsPipelineSettings
 class GraphicsPipeline
 {
 public:
-    GraphicsPipeline(
-        Device&                      device,
-        RenderPass&                  render_pass,
-        std::vector< ShaderModule >& shader_modules,
-        PipelineLayout&              pipeline_layout
-    );
-
-    auto initialize( GraphicsPipelineSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create(
+        Device const&                      device,
+        RenderPass const&                  render_pass,
+        std::vector< ShaderModule > const& shader_modules,
+        PipelineLayout const&              pipeline_layout,
+        GraphicsPipelineSettings           settings
+    ) -> utils::Result< GraphicsPipeline >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::Pipeline const&;
     auto get( ) -> vk::Pipeline&;
 
-    auto reset( ) -> void;
-
     [[nodiscard( "Const getter" )]]
     auto settings( ) const -> GraphicsPipelineSettings const&;
 
 private:
-    Device&                      device_;
-    RenderPass&                  render_pass_;
-    std::vector< ShaderModule >& shader_modules_;
-    PipelineLayout&              pipeline_layout_;
+    GraphicsPipeline( GraphicsPipelineSettings settings, vk::UniquePipeline pipeline );
 
-    GraphicsPipelineSettings settings_ = { };
-    vk::UniquePipeline       pipeline_ = { };
+    GraphicsPipelineSettings settings_;
+    vk::UniquePipeline       pipeline_;
 };
 
 } // namespace ltb::vlk

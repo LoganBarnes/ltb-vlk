@@ -13,18 +13,18 @@
 namespace ltb::vlk
 {
 
-DescriptorPool::DescriptorPool( Device& device )
-    : device_( device )
+DescriptorPool::DescriptorPool(
+    DescriptorPoolSettings   settings,
+    vk::UniqueDescriptorPool descriptor_pool
+)
+    : settings_( std::move( settings ) )
+    , descriptor_pool_( std::move( descriptor_pool ) )
 {
 }
 
-auto DescriptorPool::initialize( DescriptorPoolSettings settings ) -> utils::Result< void >
+auto DescriptorPool::create( Device const& device, DescriptorPoolSettings settings )
+    -> utils::Result< DescriptorPool >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
 
     auto const descriptor_pool_info = vk::DescriptorPoolCreateInfo{ }
                                           .setPoolSizes( settings.pool_sizes )
@@ -32,19 +32,14 @@ auto DescriptorPool::initialize( DescriptorPoolSettings settings ) -> utils::Res
                                           .setFlags( settings.flags );
     VK_CHECK(
         auto descriptor_pool,
-        device_.get( ).createDescriptorPoolUnique( descriptor_pool_info )
+        device.get( ).createDescriptorPoolUnique( descriptor_pool_info )
     );
     spdlog::debug( "vk::createDescriptorPoolUnique()" );
 
-    settings_        = std::move( settings );
-    descriptor_pool_ = std::move( descriptor_pool );
-
-    return utils::success( );
-}
-
-auto DescriptorPool::is_initialized( ) const -> bool
-{
-    return nullptr != descriptor_pool_.get( );
+    return DescriptorPool{
+        std::move( settings ),
+        std::move( descriptor_pool ),
+    };
 }
 
 auto DescriptorPool::get( ) const -> vk::DescriptorPool const&

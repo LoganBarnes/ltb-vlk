@@ -20,22 +20,18 @@ struct PipelineLayoutSettings
 class PipelineLayout
 {
 public:
-    explicit( false ) PipelineLayout( Device& device );
-
-    auto initialize( PipelineLayoutSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create( Device const& device, PipelineLayoutSettings settings )
+        -> utils::Result< PipelineLayout >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::PipelineLayout const&;
     auto get( ) -> vk::PipelineLayout&;
 
 private:
-    Device& device_;
+    PipelineLayout( PipelineLayoutSettings settings, vk::UniquePipelineLayout pipeline_layout );
 
-    PipelineLayoutSettings   settings_        = { };
-    vk::UniquePipelineLayout pipeline_layout_ = { };
+    PipelineLayoutSettings   settings_;
+    vk::UniquePipelineLayout pipeline_layout_;
 };
 
 /// \brief Appends a push constant range for `PushConstantType` directly after the last

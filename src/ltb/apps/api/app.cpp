@@ -9,8 +9,6 @@
 #include "ltb/vlk/check.hpp"
 #include "ltb/vlk/device_memory_utils.hpp"
 #include "ltb/vlk/ltb_vlk_config.hpp"
-#include "ltb/window/glfw_context.hpp"
-#include "ltb/window/glfw_window.hpp"
 
 // external
 #include <glm/gtc/matrix_transform.hpp>
@@ -80,37 +78,47 @@ struct ModelBufferObject
     glm::mat4 transform = glm::identity< glm::mat4 >( );
 };
 
-auto initialize_buffer_and_memory(
-    vlk::Buffer&                  buffer,
-    vlk::DeviceMemory&            memory,
+struct BufferAndMemory
+{
+    vlk::Buffer       buffer;
+    vlk::DeviceMemory memory;
+};
+
+/// \brief Creates a buffer and binds new memory to it.
+auto create_buffer_and_memory(
     vlk::Device const&            device,
     vk::DeviceSize const          size,
     vk::BufferUsageFlags const    buffer_usage,
     vk::MemoryPropertyFlags const memory_properties
-) -> utils::Result< vk::DeviceSize >
+) -> utils::Result< BufferAndMemory >
 {
-    LTB_CHECK( buffer.initialize( {
-        .size  = size,
-        .usage = buffer_usage,
-    } ) );
-
-    auto const  memory_requirements = buffer.memory_requirements( );
-    auto const& physical_device     = device.physical_device( );
-
     LTB_CHECK(
-        auto const vertex_memory_type_index,
-        physical_device.find_memory_type_index( { memory_requirements }, memory_properties )
+        auto buffer,
+        vlk::Buffer::create( device, { .size = size, .usage = buffer_usage } )
     );
 
-    LTB_CHECK( memory.initialize( {
-        .allocation_size   = memory_requirements.size,
-        .memory_type_index = vertex_memory_type_index,
-    } ) );
+    auto const memory_requirements = buffer.memory_requirements( );
+    LTB_CHECK(
+        auto const memory_type_index,
+        device.physical_device( )
+            .find_memory_type_index( { memory_requirements }, memory_properties )
+    );
+
+    LTB_CHECK(
+        auto memory,
+        vlk::DeviceMemory::create(
+            device,
+            {
+                .allocation_size   = memory_requirements.size,
+                .memory_type_index = memory_type_index,
+            }
+        )
+    );
 
     constexpr auto memory_offset = 0U;
     VK_CHECK( device.get( ).bindBufferMemory( buffer.get( ), memory.get( ), memory_offset ) );
 
-    return memory_requirements.size;
+    return BufferAndMemory{ std::move( buffer ), std::move( memory ) };
 }
 
 auto update_model_uniforms( utils::Duration const& duration_since_start )
@@ -153,42 +161,63 @@ auto update_camera_uniforms( vk::Extent2D const& extent )
 
 } // namespace
 
-ApiApp::ApiApp( window::GlfwContext& glfw_context, window::GlfwWindow& glfw_window )
-    : glfw_context_( glfw_context )
-    , glfw_window_( glfw_window )
+ApiApp::ApiApp(
+    VulkanSurfaceGpu          gpu,
+    vlk::RenderPass           render_pass,
+    Presentation              present,
+    GraphicsPipeline          graphics,
+    CommandAndSynchronization cmd_and_sync,
+    CameraUniformBuffer       camera_uniform,
+    VertexBufferObject        vbo
+)
+    : gpu_( std::move( gpu ) )
+    , render_pass_( std::move( render_pass ) )
+    , present_( std::move( present ) )
+    , graphics_( std::move( graphics ) )
+    , cmd_and_sync_( std::move( cmd_and_sync ) )
+    , camera_uniform_( std::move( camera_uniform ) )
+    , vbo_( std::move( vbo ) )
 {
-}
-
-auto ApiApp::initialize( ) -> utils::Result< exec::UpdateLoopStatus >
-{
-    if ( this->is_initialized( ) )
-    {
-        return exec::UpdateLoopStatus{ };
-    }
-    LTB_CHECK_VALID( glfw_context_.is_initialized( ) );
-    LTB_CHECK_VALID( glfw_window_.is_initialized( ) );
-
-    LTB_CHECK( this->initialize_vulkan( )
-                   .and_then( &ApiApp::initialize_swapchain )
-                   .and_then( &ApiApp::initialize_graphics )
-                   .and_then( &ApiApp::initialize_command_and_sync )
-                   .and_then( &ApiApp::initialize_camera_buffers )
-                   .and_then( &ApiApp::set_camera_buffers )
-                   .and_then( &ApiApp::initialize_vertex_buffer ) );
-
     timer_.start( );
-
-    LTB_CHECK_VALID( gpu_.graphics_queue );
-    LTB_CHECK_VALID( gpu_.present_queue );
-
-    initialized_ = true;
-
-    return exec::UpdateLoopStatus{ };
 }
 
-auto ApiApp::is_initialized( ) const -> bool
+auto ApiApp::create( window::Window const& window ) -> utils::Result< ApiApp >
 {
-    return initialized_;
+    LTB_CHECK( auto gpu, create_gpu( window ) );
+
+    LTB_CHECK( auto swapchain, create_swapchain( gpu, nullptr ) );
+    LTB_CHECK(
+        auto render_pass,
+        vlk::RenderPass::create(
+            gpu.device,
+            {
+                .color_attachment_format = swapchain.image_format( ),
+                .depth_attachment_format = gpu.device.physical_device( ).depth_image_format( ),
+            }
+        )
+    );
+    LTB_CHECK( auto present, create_presentation( gpu, std::move( swapchain ), render_pass ) );
+
+    LTB_CHECK( auto graphics, create_graphics( gpu, render_pass ) );
+    LTB_CHECK(
+        auto cmd_and_sync,
+        create_command_and_sync( gpu, static_cast< uint32 >( present.swapchain.images( ).size( ) ) )
+    );
+    LTB_CHECK( auto camera_uniform, create_camera_buffers( gpu, graphics ) );
+    LTB_CHECK( auto vbo, create_vertex_buffer( gpu, cmd_and_sync.command_pool ) );
+
+    auto app = ApiApp{
+        std::move( gpu ),
+        std::move( render_pass ),
+        std::move( present ),
+        std::move( graphics ),
+        std::move( cmd_and_sync ),
+        std::move( camera_uniform ),
+        std::move( vbo ),
+    };
+    LTB_CHECK( app.set_camera_buffers( ) );
+
+    return app;
 }
 
 auto ApiApp::fixed_step_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests
@@ -219,15 +248,26 @@ auto ApiApp::on_resize( glm::ivec2 const size ) -> utils::Result< void >
 
 auto ApiApp::rebuild_swapchain( ) -> utils::Result< void >
 {
+    // A minimized window has no size. Keep the current swapchain until it has one again.
+    auto const size = gpu_.surface.framebuffer_size( );
+    if ( ( 0U == size.width ) || ( 0U == size.height ) )
+    {
+        return utils::success( );
+    }
+
     // The old swapchain, its image views, the framebuffers, and the depth image are all
     // destroyed below, so the GPU must be done with them first.
     VK_CHECK( gpu_.device.get( ).waitIdle( ) );
-
     spdlog::debug( "rebuild_swapchain()" );
 
-    LTB_CHECK( this->initialize_swapchain( ).and_then( &ApiApp::set_camera_buffers ) );
+    LTB_CHECK( auto swapchain, create_swapchain( gpu_, &present_.swapchain ) );
+    LTB_CHECK( auto present, create_presentation( gpu_, std::move( swapchain ), render_pass_ ) );
 
-    return utils::success( );
+    // The old presentation is destroyed here, in reverse dependency order.
+    auto const old_present = std::exchange( present_, std::move( present ) );
+    utils::ignore( old_present );
+
+    return this->set_camera_buffers( );
 }
 
 auto ApiApp::clean_up( ) -> utils::Result< void >
@@ -237,179 +277,215 @@ auto ApiApp::clean_up( ) -> utils::Result< void >
     return utils::success( );
 }
 
-auto ApiApp::initialize_vulkan( ) -> utils::Result< ApiApp* >
+auto ApiApp::create_gpu( window::Window const& window ) -> utils::Result< VulkanSurfaceGpu >
 {
-    LTB_CHECK_VALID( glfw_context_.is_initialized( ) );
-    LTB_CHECK_VALID( glfw_window_.is_initialized( ) );
+    LTB_CHECK( auto instance, vlk::Instance::create( { }, &window ) );
+    LTB_CHECK( auto surface, vlk::Surface::create( instance, window ) );
+    LTB_CHECK( auto physical_device, vlk::PhysicalDevice::create( instance, &surface, { } ) );
+    LTB_CHECK( auto device, vlk::Device::create( std::move( physical_device ) ) );
 
-    LTB_CHECK( gpu_.instance.initialize( { }, &glfw_window_ ) );
-    LTB_CHECK( gpu_.surface.initialize( ) );
-    LTB_CHECK( gpu_.physical_device.initialize( { }, &gpu_.surface ) );
-    LTB_CHECK( gpu_.device.initialize( ) );
+    LTB_CHECK_VALID( device.queues( ).contains( vlk::QueueType::Graphics ) );
+    LTB_CHECK_VALID( device.queues( ).contains( vlk::QueueType::Surface ) );
+    auto const graphics_queue = device.queues( ).at( vlk::QueueType::Graphics );
+    auto const present_queue  = device.queues( ).at( vlk::QueueType::Surface );
 
-    LTB_CHECK_VALID( gpu_.device.queues( ).contains( vlk::QueueType::Graphics ) );
-    gpu_.graphics_queue = gpu_.device.queues( ).at( vlk::QueueType::Graphics );
+    LTB_CHECK( auto descriptor_pool, vlk::DescriptorPool::create( device, { } ) );
 
-    LTB_CHECK_VALID( gpu_.device.queues( ).contains( vlk::QueueType::Surface ) );
-    gpu_.present_queue = gpu_.device.queues( ).at( vlk::QueueType::Surface );
-
-    LTB_CHECK( gpu_.descriptor_pool.initialize( { } ) );
-
-    return this;
+    return VulkanSurfaceGpu{
+        std::move( instance ),
+        std::move( surface ),
+        std::move( device ),
+        graphics_queue,
+        present_queue,
+        std::move( descriptor_pool ),
+    };
 }
 
-auto ApiApp::initialize_swapchain( ) -> utils::Result< ApiApp* >
+auto ApiApp::create_swapchain( VulkanSurfaceGpu const& gpu, vlk::Swapchain const* const old )
+    -> utils::Result< vlk::Swapchain >
 {
-    LTB_CHECK_VALID( gpu_.instance.is_initialized( ) );
-    LTB_CHECK_VALID( gpu_.surface.is_initialized( ) );
-    LTB_CHECK_VALID( gpu_.physical_device.is_initialized( ) );
-    LTB_CHECK_VALID( gpu_.device.is_initialized( ) );
+    return vlk::Swapchain::
+        create( gpu.device, gpu.surface, { .extent = gpu.surface.framebuffer_size( ) }, old );
+}
 
-    present_.depth_image_view.reset( );
-    present_.depth_image_memory.reset( );
-    present_.depth_image.reset( );
-    present_.framebuffers.clear( );
-    present_.swapchain_image_views.clear( );
-
-    auto const window_framebuffer_size = glfw_window_.framebuffer_size( );
-
-    auto const extent = vk::Extent2D{
-        static_cast< uint32 >( window_framebuffer_size.x ),
-        static_cast< uint32 >( window_framebuffer_size.y ),
-    };
-
-    auto swapchain_settings = vlk::SwapchainSettings{ .extent = extent };
-
-    LTB_CHECK(
-        present_.swapchain.initialize( std::move( swapchain_settings ), vlk::Reinitialize::Always )
-    );
-
+auto ApiApp::create_presentation(
+    VulkanSurfaceGpu const& gpu,
+    vlk::Swapchain          swapchain,
+    vlk::RenderPass const&  render_pass
+) -> utils::Result< Presentation >
+{
     // The swapchain clamps the requested extent to what the surface supports. Every
     // framebuffer attachment (including the depth image) must use that clamped extent.
-    auto const swapchain_extent = present_.swapchain.settings( ).extent;
+    auto const swapchain_extent = swapchain.settings( ).extent;
 
-    present_.swapchain_image_views.reserve( present_.swapchain.images( ).size( ) );
-    for ( auto const& image : present_.swapchain.images( ) )
+    auto swapchain_image_views = std::vector< vlk::ImageView >{ };
+    swapchain_image_views.reserve( swapchain.images( ).size( ) );
+    for ( auto const& image : swapchain.images( ) )
     {
-        LTB_CHECK( present_.swapchain_image_views.emplace_back( gpu_.device )
-                       .initialize( {
-                           .image  = image,
-                           .format = present_.swapchain.image_format( ),
-                       } ) );
+        LTB_CHECK(
+            auto image_view,
+            vlk::ImageView::
+                create( gpu.device, { .image = image, .format = swapchain.image_format( ) } )
+        );
+        swapchain_image_views.push_back( std::move( image_view ) );
     }
-    LTB_CHECK_VALID(
-        present_.swapchain.images( ).size( ) == present_.swapchain_image_views.size( )
+
+    auto const depth_format = render_pass.settings( ).depth_attachment_format;
+    LTB_CHECK(
+        auto depth_image,
+        vlk::Image::create(
+            gpu.device,
+            {
+                .extent = { swapchain_extent.width, swapchain_extent.height, 1 },
+                .format = depth_format,
+                .usage  = vk::ImageUsageFlagBits::eDepthStencilAttachment,
+            }
+        )
     );
 
-    LTB_CHECK( present_.depth_image.initialize( {
-        .extent = { swapchain_extent.width, swapchain_extent.height, 1 },
-        .format = gpu_.physical_device.depth_image_format( ),
-        .usage  = vk::ImageUsageFlagBits::eDepthStencilAttachment,
-    } ) );
-
-    auto const& depth_memory_requirements = present_.depth_image.memory_requirements( );
-
+    auto const& depth_memory_requirements = depth_image.memory_requirements( );
     LTB_CHECK(
         auto const depth_memory_type_index,
-        gpu_.physical_device.find_memory_type_index(
+        gpu.device.physical_device( ).find_memory_type_index(
             { depth_memory_requirements },
             vk::MemoryPropertyFlagBits::eDeviceLocal
         )
     );
-
-    LTB_CHECK( present_.depth_image_memory.initialize( {
-        .allocation_size   = depth_memory_requirements.size,
-        .memory_type_index = depth_memory_type_index,
-    } ) );
+    LTB_CHECK(
+        auto depth_image_memory,
+        vlk::DeviceMemory::create(
+            gpu.device,
+            {
+                .allocation_size   = depth_memory_requirements.size,
+                .memory_type_index = depth_memory_type_index,
+            }
+        )
+    );
 
     constexpr auto memory_offset = 0U;
-    VK_CHECK( gpu_.device.get( ).bindImageMemory(
-        present_.depth_image.get( ),
-        present_.depth_image_memory.get( ),
-        memory_offset
-    ) );
+    VK_CHECK(
+        gpu.device.get( )
+            .bindImageMemory( depth_image.get( ), depth_image_memory.get( ), memory_offset )
+    );
 
-    LTB_CHECK( present_.depth_image_view.initialize( {
-        .image       = present_.depth_image.get( ),
-        .format      = present_.depth_image.settings( ).format,
-        .aspect_mask = vk::ImageAspectFlagBits::eDepth,
-    } ) );
+    LTB_CHECK(
+        auto depth_image_view,
+        vlk::ImageView::create(
+            gpu.device,
+            {
+                .image       = depth_image.get( ),
+                .format      = depth_format,
+                .aspect_mask = vk::ImageAspectFlagBits::eDepth,
+            }
+        )
+    );
 
-    if ( !present_.render_pass.is_initialized( ) )
+    auto framebuffers = std::vector< vlk::Framebuffer >{ };
+    framebuffers.reserve( swapchain_image_views.size( ) );
+    for ( auto const& image_view : swapchain_image_views )
     {
-        LTB_CHECK( present_.render_pass.initialize( {
-            .color_attachment_format = present_.swapchain.image_format( ),
-            .depth_attachment_format = present_.depth_image.settings( ).format,
-        } ) );
+        LTB_CHECK(
+            auto framebuffer,
+            vlk::Framebuffer::create(
+                gpu.device,
+                render_pass,
+                {
+                    .attachments = { image_view.get( ), depth_image_view.get( ) },
+                    .extent      = swapchain_extent,
+                    .layers      = 1U,
+                }
+            )
+        );
+        framebuffers.push_back( std::move( framebuffer ) );
     }
 
-    present_.framebuffers.reserve( present_.swapchain_image_views.size( ) );
-    for ( auto const& image_view : present_.swapchain_image_views )
-    {
-        LTB_CHECK( present_.framebuffers.emplace_back( gpu_.device, present_.render_pass )
-                       .initialize( {
-                           .attachments = { image_view.get( ), present_.depth_image_view.get( ) },
-                           .extent      = swapchain_extent,
-                           .layers      = 1U,
-                       } ) );
-    }
-    LTB_CHECK_VALID( present_.swapchain_image_views.size( ) == present_.framebuffers.size( ) );
-
-    return this;
+    return Presentation{
+        std::move( swapchain ),
+        std::move( swapchain_image_views ),
+        std::move( depth_image ),
+        std::move( depth_image_memory ),
+        std::move( depth_image_view ),
+        std::move( framebuffers ),
+    };
 }
 
-auto ApiApp::initialize_graphics( ) -> utils::Result< ApiApp* >
+auto ApiApp::create_graphics( VulkanSurfaceGpu const& gpu, vlk::RenderPass const& render_pass )
+    -> utils::Result< GraphicsPipeline >
 {
-    LTB_CHECK_VALID( gpu_.device.is_initialized( ) );
-    LTB_CHECK_VALID( gpu_.descriptor_pool.is_initialized( ) );
-    LTB_CHECK_VALID( present_.render_pass.is_initialized( ) );
+    auto shader_modules = std::vector< vlk::ShaderModule >{ };
+    LTB_CHECK(
+        auto vertex_shader,
+        vlk::ShaderModule::create(
+            gpu.device,
+            {
+                .spirv_file = vlk::config::spirv_dir_path( ) / "tutorial.vert.spv",
+                .stage      = vk::ShaderStageFlagBits::eVertex,
+            }
+        )
+    );
+    LTB_CHECK(
+        auto fragment_shader,
+        vlk::ShaderModule::create(
+            gpu.device,
+            {
+                .spirv_file = vlk::config::spirv_dir_path( ) / "tutorial.frag.spv",
+                .stage      = vk::ShaderStageFlagBits::eFragment,
+            }
+        )
+    );
+    shader_modules.push_back( std::move( vertex_shader ) );
+    shader_modules.push_back( std::move( fragment_shader ) );
 
-    LTB_CHECK( graphics_.shader_modules.emplace_back( gpu_.device )
-                   .initialize( {
-                       .spirv_file = vlk::config::spirv_dir_path( ) / "tutorial.vert.spv",
-                       .stage      = vk::ShaderStageFlagBits::eVertex,
-                   } ) );
-    LTB_CHECK( graphics_.shader_modules.emplace_back( gpu_.device )
-                   .initialize( {
-                       .spirv_file = vlk::config::spirv_dir_path( ) / "tutorial.frag.spv",
-                       .stage      = vk::ShaderStageFlagBits::eFragment,
-                   } ) );
+    LTB_CHECK(
+        auto descriptor_set_layout,
+        vlk::DescriptorSetLayout::create(
+            gpu.device,
+            {
+                .bindings = {
+                    vk::DescriptorSetLayoutBinding{ }
+                        .setBinding( 0U )
+                        .setDescriptorType( vk::DescriptorType::eUniformBuffer )
+                        .setDescriptorCount( 1U )
+                        .setStageFlags( vk::ShaderStageFlagBits::eVertex ),
+                },
+            }
+        )
+    );
 
-    LTB_CHECK( graphics_.descriptor_set_layout.initialize( {
-        .bindings = {
-            vk::DescriptorSetLayoutBinding{ }
-                .setBinding( 0U )
-                .setDescriptorType( vk::DescriptorType::eUniformBuffer )
-                .setDescriptorCount( 1U )
-                .setStageFlags( vk::ShaderStageFlagBits::eVertex ),
-        },
-    } ) );
+    LTB_CHECK(
+        auto descriptor_sets,
+        vlk::DescriptorSets::create(
+            gpu.device,
+            gpu.descriptor_pool,
+            { .layouts = { exec::max_frames_in_flight, descriptor_set_layout.get( ) } }
+        )
+    );
 
-    LTB_CHECK( graphics_.descriptor_sets.initialize( {
-        .layouts = {
-            exec::max_frames_in_flight,
-            graphics_.descriptor_set_layout.get( ),
-        },
-    } ) );
-
-    LTB_CHECK( graphics_.pipeline_layout.initialize( {
-        .descriptor_set_layouts = { graphics_.descriptor_set_layout.get( ) },
-        .push_constant_ranges   = {
-            vk::PushConstantRange{ }
-                .setStageFlags( vk::ShaderStageFlagBits::eVertex )
-                .setOffset( 0U )
-                .setSize( sizeof( ModelBufferObject ) ),
-        },
-    } ) );
+    LTB_CHECK(
+        auto pipeline_layout,
+        vlk::PipelineLayout::create(
+            gpu.device,
+            {
+                .descriptor_set_layouts = { descriptor_set_layout.get( ) },
+                .push_constant_ranges   = {
+                    vk::PushConstantRange{ }
+                        .setStageFlags( vk::ShaderStageFlagBits::eVertex )
+                        .setOffset( 0U )
+                        .setSize( sizeof( ModelBufferObject ) ),
+                },
+            }
+        )
+    );
 
     static_assert( std::is_same_v< VertexPosition, glm::vec3 > );
     constexpr auto position_size   = sizeof( VertexPosition );
     constexpr auto position_format = vk::Format::eR32G32B32Sfloat;
+
     static_assert( std::is_same_v< VertexColor, glm::vec3 > );
     constexpr auto color_size   = sizeof( VertexColor );
     constexpr auto color_format = vk::Format::eR32G32B32Sfloat;
 
-    auto const vertex_bindings = std::vector{
+    auto vertex_bindings = std::vector{
         vk::VertexInputBindingDescription{ }
             .setBinding( 0U )
             .setStride( position_size )
@@ -420,7 +496,7 @@ auto ApiApp::initialize_graphics( ) -> utils::Result< ApiApp* >
             .setInputRate( vk::VertexInputRate::eVertex ),
     };
 
-    auto const vertex_attributes = std::vector{
+    auto vertex_attributes = std::vector{
         vk::VertexInputAttributeDescription{ }
             .setBinding( 0U )
             .setLocation( 0U )
@@ -433,102 +509,108 @@ auto ApiApp::initialize_graphics( ) -> utils::Result< ApiApp* >
             .setOffset( 0U ),
     };
 
-    LTB_CHECK( graphics_.pipeline.initialize( {
-        .vertex_bindings   = vertex_bindings,
-        .vertex_attributes = vertex_attributes,
-    } ) );
+    LTB_CHECK(
+        auto pipeline,
+        vlk::GraphicsPipeline::create(
+            gpu.device,
+            render_pass,
+            shader_modules,
+            pipeline_layout,
+            {
+                .vertex_bindings   = std::move( vertex_bindings ),
+                .vertex_attributes = std::move( vertex_attributes ),
+            }
+        )
+    );
 
-    return this;
+    return GraphicsPipeline{
+        std::move( shader_modules ),
+        std::move( descriptor_set_layout ),
+        std::move( descriptor_sets ),
+        std::move( pipeline_layout ),
+        std::move( pipeline ),
+    };
 }
 
-auto ApiApp::initialize_command_and_sync( ) -> utils::Result< ApiApp* >
+auto ApiApp::create_command_and_sync( VulkanSurfaceGpu const& gpu, uint32 const image_count )
+    -> utils::Result< CommandAndSynchronization >
 {
-    LTB_CHECK_VALID( gpu_.device.is_initialized( ) );
-    LTB_CHECK_VALID( gpu_.physical_device.is_initialized( ) );
-    LTB_CHECK_VALID( present_.swapchain.is_initialized( ) );
+    LTB_CHECK(
+        auto command_pool,
+        vlk::CommandPool::create( gpu.device, { .queue_type = vlk::QueueType::Graphics } )
+    );
 
-    LTB_CHECK( cmd_and_sync_.command_pool.initialize( {
-        .queue_type = vlk::QueueType::Graphics,
-    } ) );
+    auto command_buffers            = std::vector< vlk::CommandBuffer >{ };
+    auto in_flight_fences           = std::vector< vlk::Fence >{ };
+    auto image_available_semaphores = std::vector< vlk::Semaphore >{ };
 
     for ( auto frame_index = 0U; frame_index < exec::max_frames_in_flight; ++frame_index )
     {
-        LTB_CHECK( cmd_and_sync_.command_buffers
-                       .emplace_back( gpu_.device, cmd_and_sync_.command_pool )
-                       .initialize( ) );
-        LTB_CHECK( cmd_and_sync_.in_flight_fences.emplace_back( gpu_.device ).initialize( ) );
-        LTB_CHECK(
-            cmd_and_sync_.image_available_semaphores.emplace_back( gpu_.device ).initialize( )
-        );
+        LTB_CHECK( auto command_buffer, vlk::CommandBuffer::create( gpu.device, command_pool ) );
+        LTB_CHECK( auto fence, vlk::Fence::create( gpu.device ) );
+        LTB_CHECK( auto semaphore, vlk::Semaphore::create( gpu.device ) );
+
+        command_buffers.push_back( std::move( command_buffer ) );
+        in_flight_fences.push_back( std::move( fence ) );
+        image_available_semaphores.push_back( std::move( semaphore ) );
     }
 
-    auto const image_count = static_cast< uint32 >( present_.swapchain.images( ).size( ) );
-    for ( auto image_index = 0UL; image_index < image_count; ++image_index )
+    auto render_finished_semaphores = std::vector< vlk::Semaphore >{ };
+    for ( auto image_index = 0U; image_index < image_count; ++image_index )
     {
-        LTB_CHECK(
-            cmd_and_sync_.render_finished_semaphores.emplace_back( gpu_.device ).initialize( )
-        );
+        LTB_CHECK( auto semaphore, vlk::Semaphore::create( gpu.device ) );
+        render_finished_semaphores.push_back( std::move( semaphore ) );
     }
 
-    return this;
+    return CommandAndSynchronization{
+        std::move( command_pool ),
+        std::move( command_buffers ),
+        std::move( in_flight_fences ),
+        std::move( image_available_semaphores ),
+        std::move( render_finished_semaphores ),
+    };
 }
 
-auto ApiApp::initialize_camera_buffers( ) -> utils::Result< ApiApp* >
+auto ApiApp::create_camera_buffers( VulkanSurfaceGpu const& gpu, GraphicsPipeline const& graphics )
+    -> utils::Result< CameraUniformBuffer >
 {
     // Each frame's camera data is bound with its own descriptor offset, which must be a
     // multiple of the device's minimum uniform buffer offset alignment.
     auto const ubo_alignment
-        = gpu_.physical_device.properties( ).limits.minUniformBufferOffsetAlignment;
+        = gpu.device.physical_device( ).properties( ).limits.minUniformBufferOffsetAlignment;
 
+    auto layout = vlk::MemoryLayout{ };
     vlk::append_memory_size_n(
-        camera_uniform_.layout,
+        layout,
         { sizeof( CameraBufferObject ), ubo_alignment },
         exec::max_frames_in_flight
     );
 
-    LTB_CHECK( camera_uniform_.buffer.initialize( {
-        .size  = camera_uniform_.layout.total_size,
-        .usage = vk::BufferUsageFlagBits::eUniformBuffer,
-    } ) );
-
-    auto const memory_requirements = camera_uniform_.buffer.memory_requirements( );
-
     LTB_CHECK(
-        auto const vertex_memory_type_index,
-        gpu_.physical_device.find_memory_type_index(
-            { memory_requirements },
+        auto buffer_and_memory,
+        create_buffer_and_memory(
+            gpu.device,
+            layout.total_size,
+            vk::BufferUsageFlagBits::eUniformBuffer,
             vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent
         )
     );
+    auto& [ buffer, memory ] = buffer_and_memory;
 
-    LTB_CHECK( camera_uniform_.memory.initialize( {
-        .allocation_size   = memory_requirements.size,
-        .memory_type_index = vertex_memory_type_index,
-    } ) );
+    LTB_CHECK( auto* const mapped_data, memory.map( ) );
 
-    constexpr auto memory_offset = 0U;
-    VK_CHECK( gpu_.device.get( ).bindBufferMemory(
-        camera_uniform_.buffer.get( ),
-        camera_uniform_.memory.get( ),
-        memory_offset
-    ) );
+    auto const& descriptor_sets = graphics.descriptor_sets.get( );
 
-    LTB_CHECK(
-        camera_uniform_.mapped_data,
-        camera_uniform_.memory.map( { .size = memory_requirements.size }, { } )
-    );
-
-    auto const& descriptor_sets = graphics_.descriptor_sets.get( );
     for ( auto frame_index = 0U; frame_index < exec::max_frames_in_flight; ++frame_index )
     {
-        LTB_CHECK_VALID( frame_index < camera_uniform_.layout.ranges.size( ) );
+        LTB_CHECK_VALID( frame_index < layout.ranges.size( ) );
         LTB_CHECK_VALID( frame_index < descriptor_sets.size( ) );
 
-        auto const& memory_range   = camera_uniform_.layout.ranges[ frame_index ];
+        auto const& memory_range   = layout.ranges[ frame_index ];
         auto const& descriptor_set = descriptor_sets[ frame_index ];
 
         auto const descriptor_buffer_info = vk::DescriptorBufferInfo{ }
-                                                .setBuffer( camera_uniform_.buffer.get( ) )
+                                                .setBuffer( buffer.get( ) )
                                                 .setOffset( memory_range.offset )
                                                 .setRange( memory_range.size );
 
@@ -540,124 +622,111 @@ auto ApiApp::initialize_camera_buffers( ) -> utils::Result< ApiApp* >
                 .setDescriptorType( vk::DescriptorType::eUniformBuffer )
                 .setBufferInfo( descriptor_buffer_info ),
         };
-
-        gpu_.device.get( ).updateDescriptorSets( descriptor_writes, { } );
+        gpu.device.get( ).updateDescriptorSets( descriptor_writes, { } );
     }
 
-    return this;
+    return CameraUniformBuffer{
+        std::move( layout ),
+        std::move( buffer ),
+        std::move( memory ),
+        mapped_data,
+    };
 }
 
-auto ApiApp::set_camera_buffers( ) -> utils::Result< ApiApp* >
+auto ApiApp::set_camera_buffers( ) -> utils::Result< void >
 {
     auto const ubo = update_camera_uniforms( present_.swapchain.settings( ).extent );
 
-    for ( auto frame_index = 0U; frame_index < exec::max_frames_in_flight; ++frame_index )
+    for ( auto const& memory_range : camera_uniform_.layout.ranges )
     {
-        LTB_CHECK_VALID( frame_index < camera_uniform_.layout.ranges.size( ) );
-        auto const& memory_range = camera_uniform_.layout.ranges[ frame_index ];
-
         auto* dst_data = camera_uniform_.mapped_data + memory_range.offset;
         LTB_CHECK_VALID( memory_range.size >= sizeof( ubo ) );
         LTB_CHECK_VALID( std::memcpy( dst_data, &ubo, sizeof( ubo ) ) == dst_data );
     }
 
-    return this;
+    return utils::success( );
 }
 
-auto ApiApp::initialize_vertex_buffer( ) -> utils::Result< ApiApp* >
+auto ApiApp::create_vertex_buffer(
+    VulkanSurfaceGpu const& gpu,
+    vlk::CommandPool const& command_pool
+) -> utils::Result< VertexBufferObject >
 {
-    LTB_CHECK_VALID( gpu_.device.is_initialized( ) );
-    LTB_CHECK_VALID( gpu_.graphics_queue );
-
-    vbo_.position_range = {
+    auto const position_range = vlk::MemoryRange{
         .size   = vertex_positions_size,
         .offset = 0U,
     };
-    vbo_.color_range = {
+    auto const color_range = vlk::MemoryRange{
         .size   = vertex_colors_size,
-        .offset = vbo_.position_range.size,
+        .offset = position_range.size,
     };
-    vbo_.index_range = {
+    auto const index_range = vlk::MemoryRange{
         .size   = index_buffer_size,
-        .offset = vbo_.position_range.size + vbo_.color_range.size,
+        .offset = position_range.size + color_range.size,
     };
-    auto const total_buffer_size
-        = vbo_.position_range.size + vbo_.color_range.size + vbo_.index_range.size;
+
+    auto const total_buffer_size = position_range.size + color_range.size + index_range.size;
 
     LTB_CHECK(
-        auto const vbo_memory_size,
-        initialize_buffer_and_memory(
-            vbo_.buffer,
-            vbo_.memory,
-            gpu_.device,
+        auto vertex,
+        create_buffer_and_memory(
+            gpu.device,
             total_buffer_size,
             vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eIndexBuffer
                 | vk::BufferUsageFlagBits::eTransferDst,
             vk::MemoryPropertyFlagBits::eDeviceLocal
         )
     );
-    LTB_CHECK_VALID( total_buffer_size <= vbo_memory_size );
-
-    auto staging_buffer = vlk::Buffer{ gpu_.device };
-    auto staging_memory = vlk::DeviceMemory{ gpu_.device };
+    LTB_CHECK_VALID( total_buffer_size <= vertex.memory.size( ) );
 
     LTB_CHECK(
-        auto const staging_memory_size,
-        initialize_buffer_and_memory(
-            staging_buffer,
-            staging_memory,
-            gpu_.device,
+        auto staging,
+        create_buffer_and_memory(
+            gpu.device,
             total_buffer_size,
             vk::BufferUsageFlagBits::eTransferSrc,
             vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent
         )
     );
-    LTB_CHECK_VALID( total_buffer_size <= staging_memory_size );
+    LTB_CHECK_VALID( total_buffer_size <= staging.memory.size( ) );
 
-    LTB_CHECK( auto* data, staging_memory.map( { .size = staging_memory_size }, { } ) );
+    LTB_CHECK( auto* const data, staging.memory.map( ) );
 
     constexpr auto host_data = std::array< void const*, 3U >{
         vertex_positions.data( ),
         vertex_colors.data( ),
         indices.data( ),
     };
-    auto const host_ranges = std::array{
-        vbo_.position_range,
-        vbo_.color_range,
-        vbo_.index_range,
-    };
+    auto const host_ranges = std::array{ position_range, color_range, index_range };
+
     for ( auto i = 0UZ; i < 3UZ; ++i )
     {
         auto const* src_data = host_data.at( i );
         auto const& range    = host_ranges.at( i );
         auto*       dst_data = data + range.offset;
-
         LTB_CHECK_VALID( std::memcpy( dst_data, src_data, range.size ) == dst_data );
     }
-    staging_memory.unmap( );
+    staging.memory.unmap( );
 
     // Copy from staging buffer to vertex buffer
-    auto tmp_command_buffer = vlk::CommandBuffer{ gpu_.device, cmd_and_sync_.command_pool };
-    LTB_CHECK( tmp_command_buffer.initialize( ) );
-
-    VK_CHECK( tmp_command_buffer.get( ).begin(
-        vk::CommandBufferBeginInfo{ }.setFlags( vk::CommandBufferUsageFlagBits::eOneTimeSubmit )
-    ) );
-
-    tmp_command_buffer.get( ).copyBuffer(
-        staging_buffer.get( ),
-        vbo_.buffer.get( ),
-        { vk::BufferCopy{ }.setSize( total_buffer_size ) }
+    LTB_CHECK(
+        vlk::copy_buffer(
+            gpu.device,
+            command_pool,
+            gpu.graphics_queue,
+            staging.buffer,
+            vertex.buffer,
+            { vk::BufferCopy{ }.setSize( total_buffer_size ) }
+        )
     );
 
-    VK_CHECK( tmp_command_buffer.get( ).end( ) );
-
-    auto const submit_info = vk::SubmitInfo{ }.setCommandBuffers( tmp_command_buffer.get( ) );
-
-    VK_CHECK( gpu_.graphics_queue.submit( submit_info, nullptr ) );
-    VK_CHECK( gpu_.graphics_queue.waitIdle( ) );
-
-    return this;
+    return VertexBufferObject{
+        position_range,
+        color_range,
+        index_range,
+        std::move( vertex.buffer ),
+        std::move( vertex.memory ),
+    };
 }
 
 auto ApiApp::render( ) -> utils::Result< void >
@@ -710,9 +779,8 @@ auto ApiApp::render( ) -> utils::Result< void >
     // One semaphore per swapchain image. A rebuilt swapchain can have more images.
     while ( cmd_and_sync_.render_finished_semaphores.size( ) <= image_index )
     {
-        LTB_CHECK(
-            cmd_and_sync_.render_finished_semaphores.emplace_back( gpu_.device ).initialize( )
-        );
+        LTB_CHECK( auto semaphore, vlk::Semaphore::create( gpu_.device ) );
+        cmd_and_sync_.render_finished_semaphores.push_back( std::move( semaphore ) );
     }
     auto const& render_finished_semaphore
         = cmd_and_sync_.render_finished_semaphores[ image_index ].get( );
@@ -775,7 +843,7 @@ auto ApiApp::record_render_commands( FrameInfo const& frame ) -> utils::Result< 
     };
     auto const render_pass_info
         = vk::RenderPassBeginInfo{ }
-              .setRenderPass( present_.render_pass.get( ) )
+              .setRenderPass( render_pass_.get( ) )
               .setFramebuffer( framebuffer.get( ) )
               .setRenderArea( vk::Rect2D{ }.setOffset( { 0, 0 } ).setExtent( extent ) )
               .setClearValues( clear_values );

@@ -46,115 +46,95 @@ auto shared_image_device_extensions( ) -> std::vector< char const* >
     return detail::external_memory_device_extensions( );
 }
 
-SharedImage::SharedImage( Device& device )
-    : device_( device )
+SharedImage::SharedImage( Image image, DeviceMemory memory, SharedImageInfo const info )
+    : image_( std::move( image ) )
+    , memory_( std::move( memory ) )
+    , info_( info )
 {
 }
 
-auto SharedImage::create( SharedImageSettings settings ) -> utils::Result< void >
+auto SharedImage::create( Device const& device, SharedImageSettings const settings )
+    -> utils::Result< SharedImage >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
     LTB_CHECK( check_settings( settings ) );
 
-    // Undo any partial initialization on failure so create() can be retried.
-    auto const create_resources = [ this, &settings ]( ) -> utils::Result< void > {
-        LTB_CHECK( image_.initialize( image_settings( settings ) ) );
+    LTB_CHECK( auto image, Image::create( device, image_settings( settings ) ) );
 
-        auto const requirements = image_.memory_requirements( );
-        LTB_CHECK(
-            auto const memory_type_index,
-            device_.physical_device( ).find_memory_type_index(
-                { requirements },
-                vk::MemoryPropertyFlagBits::eDeviceLocal
-            )
-        );
+    auto const requirements = image.memory_requirements( );
+    LTB_CHECK(
+        auto const memory_type_index,
+        device.physical_device( )
+            .find_memory_type_index( { requirements }, vk::MemoryPropertyFlagBits::eDeviceLocal )
+    );
 
-        // A dedicated allocation, since some drivers require one for shared image memory
-        // and both sides have to agree.
-        LTB_CHECK( memory_.initialize( {
-            .allocation_size     = requirements.size,
-            .memory_type_index   = memory_type_index,
-            .export_handle_types = handle_type,
-            .dedicated_image     = image_.get( ),
-        } ) );
-        VK_CHECK( device_.get( ).bindImageMemory( image_.get( ), memory_.get( ), 0U ) );
+    // A dedicated allocation, since some drivers require one for shared image memory
+    // and both sides have to agree.
+    LTB_CHECK(
+        auto memory,
+        DeviceMemory::create(
+            device,
+            {
+                .allocation_size     = requirements.size,
+                .memory_type_index   = memory_type_index,
+                .export_handle_types = handle_type,
+                .dedicated_image     = image.get( ),
+            }
+        )
+    );
 
-        info_ = {
+    VK_CHECK( device.get( ).bindImageMemory( image.get( ), memory.get( ), 0U ) );
+
+    return SharedImage{
+        std::move( image ),
+        std::move( memory ),
+        SharedImageInfo{
             .settings          = settings,
             .memory_type_index = memory_type_index,
             .allocation_size   = requirements.size,
-        };
-        return utils::success( );
+        },
     };
-
-    if ( auto result = create_resources( ); !result )
-    {
-        this->reset( );
-        return result;
-    }
-    initialized_ = true;
-    return utils::success( );
 }
 
-auto SharedImage::import( SharedImageInfo const& info, ipc::NativeHandle handle )
-    -> utils::Result< void >
+auto SharedImage::import(
+    Device const&          device,
+    SharedImageInfo const& info,
+    ipc::NativeHandle      handle
+) -> utils::Result< SharedImage >
 {
-    LTB_CHECK_VALID( !this->is_initialized( ), "already holds an image" );
-    LTB_CHECK_VALID( device_.is_initialized( ) );
     LTB_CHECK_VALID( handle.is_valid( ) );
     LTB_CHECK( check_settings( info.settings ) );
 
-    auto const import_resources = [ this, &info, &handle ]( ) -> utils::Result< void > {
-        // Identical settings to the exporter's image, so the memory's layout matches.
-        LTB_CHECK( image_.initialize( image_settings( info.settings ) ) );
+    // Identical settings to the exporter's image, so the memory's layout matches.
+    LTB_CHECK( auto image, Image::create( device, image_settings( info.settings ) ) );
 
-        auto const requirements = image_.memory_requirements( );
-        LTB_CHECK_VALID(
-            ( requirements.memoryTypeBits >> info.memory_type_index ) & 1U,
-            "the exported memory type can't be used for this image"
-        );
-        LTB_CHECK_VALID( requirements.size <= info.allocation_size );
+    auto const requirements = image.memory_requirements( );
+    LTB_CHECK_VALID(
+        ( requirements.memoryTypeBits >> info.memory_type_index ) & 1U,
+        "the exported memory type can't be used for this image"
+    );
+    LTB_CHECK_VALID( requirements.size <= info.allocation_size );
 
-        LTB_CHECK(
-            detail::import_memory(
-                memory_,
-                {
-                    .allocation_size   = info.allocation_size,
-                    .memory_type_index = info.memory_type_index,
-                    .dedicated_image   = image_.get( ),
-                },
-                handle
-            )
-        );
+    LTB_CHECK(
+        auto memory,
+        detail::import_memory(
+            device,
+            {
+                .allocation_size   = info.allocation_size,
+                .memory_type_index = info.memory_type_index,
+                .dedicated_image   = image.get( ),
+            },
+            handle
+        )
+    );
 
-        VK_CHECK( device_.get( ).bindImageMemory( image_.get( ), memory_.get( ), 0U ) );
+    VK_CHECK( device.get( ).bindImageMemory( image.get( ), memory.get( ), 0U ) );
 
-        info_ = info;
-        return utils::success( );
-    };
-
-    if ( auto result = import_resources( ); !result )
-    {
-        this->reset( );
-        return result;
-    }
-    initialized_ = true;
-    return utils::success( );
+    return SharedImage{ std::move( image ), std::move( memory ), info };
 }
 
 auto SharedImage::export_handle( ) const -> utils::Result< ipc::NativeHandle >
 {
-    LTB_CHECK_VALID( this->is_initialized( ) );
-    return detail::export_memory( device_, memory_ );
-}
-
-auto SharedImage::is_initialized( ) const -> bool
-{
-    return initialized_;
+    return detail::export_memory( memory_ );
 }
 
 auto SharedImage::info( ) const -> SharedImageInfo const&
@@ -170,14 +150,6 @@ auto SharedImage::image( ) const -> Image const&
 auto SharedImage::image( ) -> Image&
 {
     return image_;
-}
-
-auto SharedImage::reset( ) -> void
-{
-    memory_.reset( );
-    image_.reset( );
-    info_        = { };
-    initialized_ = false;
 }
 
 } // namespace ltb::vlk
