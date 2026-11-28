@@ -3,8 +3,9 @@
 # ##############################################################################
 include(GoogleTest)
 
-# Creates one test executable from every `*_tests.cpp` file under `directory`
-# and registers each test case with CTest under the given label.
+# Creates one test executable from every `.cpp` file under `directory` (tests are in
+# `*_tests.cpp`, anything else is a helper they share) and registers each test case
+# with CTest under the given label.
 #
 #   unit: CPU only, always runnable.            `ctest -L unit`
 #   gpu:  needs a Vulkan device (skips if none). `ctest -L gpu`
@@ -15,7 +16,7 @@ function(ltb_vlk_add_test_suite directory label)
     LIST_DIRECTORIES
     false
     CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_LIST_DIR}/${directory}/*_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/${directory}/*.cpp
   )
   if (NOT LTB_VLK_BUILD_GUI)
     # cam::Camera2d needs ImGui.
