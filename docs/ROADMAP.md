@@ -4,13 +4,121 @@ Where things stand after the November 2026 code review, and what's left to do.
 
 - The original review report (private, shared from the owner's claude.ai account):
   <https://claude.ai/artifact/Rig2odvTo5Pw3fpGqU85uR>
-- Everything below was checked against `main` at `ef56c1c` (25 Nov 2026).
+- The sections from "1. Windows backend" down were checked against `main` at `ef56c1c`
+  (25 Nov 2026). The handoff section is newer.
+
+## Handoff: where things stand (28 Nov 2026)
+
+Written for whoever (person or model) picks this up next. It supersedes the older sections
+below where they disagree: those were written before the refactors listed here, so they may
+name functions that no longer exist (`initialize()`, `start_frame()`, ...).
+
+### What changed on 28 Nov 2026
+
+All of this is merged into `main` (at `65da5bd`).
+
+- **Window interface.** `ltb::vlk` no longer calls GLFW. It takes a `window::Window`
+  (`include/ltb/window/window.hpp`), implemented by `GlfwWindow` and `ExternalGlfwWindow`.
+- **Factories.** Every class is created with a static `create()` returning a
+  `utils::Result`. There is no `initialize()`, `is_initialized()` or `reset()`. Objects
+  keep Vulkan handles, not references to each other, so they can be moved. See
+  `CODE_GOALS.md` for the rules this relies on.
+- **`utils::Result`** is a `[[nodiscard]]` class deriving from `std::expected`.
+  `tl::expected` is gone. Only `and_then` is re-implemented.
+- **Frames.** `VulkanCommandAndSync::render_frame` and `submit_frame` take a function that
+  records the frame's commands and do everything around it. `render_frame` recovers from
+  a failed frame: it returns the error, and the swapchain has to be rebuilt before the next
+  frame. `VulkanPresentation::begin_render_pass` returns a scope that ends the pass.
+- **Tests.**
+  - GPU tests fail on any Vulkan validation error
+    (`tests/gpu/ltb/vlk/validation_error_tests.cpp`).
+  - `FailVulkanCall` (`tests/gpu/ltb/vlk/fail_vulkan_call.hpp`) makes a Vulkan call fail on
+    a real device. Only `vkCreateBuffer`, `vkAllocateMemory`, `vkBindBufferMemory` and
+    `vkMapMemory` can fail so far; each new function needs a small forwarding function in
+    `fail_vulkan_call.cpp`.
+  - `HeadlessSurfaceWindow` (`tests/gpu/ltb/vlk/headless_surface_window.hpp`) gives tests a
+    presentable surface without a display.
+  - A file that ignores a `Result` has to fail to compile (`tests/compile_fail`).
+- **Coverage.** `-DLTB_VLK_COVERAGE=ON` (Clang only) plus `scripts/coverage.sh <build dir>`.
+  Measured on macOS: 52% of lines, 42% of branches, counting files no test uses as 0%. CI
+  uploads Linux coverage to Codecov.
+
+### How to check a change
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DLTB_VLK_USE_STRICT_FLAGS=ON \
+  -DLTB_VLK_BUILD_EXAMPLES=ON -DLTB_VLK_BUILD_TESTS=ON
+cmake --build build && ctest --test-dir build
+
+# The configuration host projects use. CI builds it too.
+cmake -S . -B build-no-gui -DCMAKE_BUILD_TYPE=Debug -DLTB_VLK_USE_STRICT_FLAGS=ON \
+  -DLTB_VLK_BUILD_GUI=OFF -DLTB_VLK_BUILD_EXAMPLES=OFF -DLTB_VLK_BUILD_TESTS=ON
+cmake --build build-no-gui && ctest --test-dir build-no-gui
+```
+
+- Last local result (macOS, Apple Clang 21, MoltenVK): 94 tests pass with the GUI, 93
+  without.
+- The example apps aren't tested automatically. Run the ones a change touches and watch
+  the log for `[error]` and `Validation Layer:` lines. `share-app --display` plus
+  `share-app --share` exercises a clean shutdown on Ctrl+C.
+- Format with CLion's bundled clang-format. Other versions disagree with it on existing
+  code.
+- The owner's workflow: work on a branch, then merge into `main` with `--no-ff` and push,
+  when asked to.
+
+### Not verified
+
+- **Windows.** Last built and tested on 25 Nov 2026, before everything above.
+  `src/ltb/vlk/shared_image_win32.cpp` was changed without being compiled, and the
+  `FailVulkanCall` link trick has never been tried with MSVC. There is no Windows CI job.
+- **Linux**, for the frame changes: `render_frame`, `submit_frame` and the recovery path
+  were only run on macOS. CI will show whether they pass on lavapipe.
+- **A real window resize.** `render_frame` returning `NeedsRebuild` (image acquire or
+  present reporting out of date) has never fired in a test: a headless surface never goes
+  out of date. Dragging a window edge in `objs-app` or `particles-app` would check it.
+- **Failing submit and present.** The recovery path handles them, but only a failing
+  recording function is tested.
+- **CI and Codecov.** Check that the latest run on `main` is green and that Codecov shows
+  the repository.
+
+### Next steps, in order
+
+The library is meant for flight code that has to keep running when one thing fails, so
+robustness comes first.
+
+1. **Force the failures that are still untested.** Extend `FailVulkanCall` to
+   `vkAcquireNextImageKHR`, `vkQueueSubmit` and `vkQueuePresentKHR` and test each through
+   `render_frame`. Note that the queue functions take a `VkQueue`, not a `VkDevice`, so
+   their forwarding functions need another way to find the real function than
+   `vkGetDeviceProcAddr( device, ... )`.
+2. **Test the classes that have no tests.** `vulkan_graphics_pipeline.cpp`,
+   `vulkan_compute_pipeline.cpp`, `graphics_pipeline.cpp`, `dd/lines_pipeline_2.cpp` and
+   all of `gui` are at 0%. Add creation and failure tests like
+   `tests/gpu/ltb/vlk/objs/vulkan_buffer_tests.cpp`.
+3. **Decide what a lost device means.** It is the one failure `render_frame` can't recover
+   from. Flight code probably wants it reported distinctly so the app can recreate the GPU
+   objects instead of retrying. This needs a decision from the owner before any code.
+4. **An example that recovers.** Every app exits on a render error. One app or test that
+   keeps running through injected failures would show the intended pattern.
+5. **Windows.** Build and test on the Windows machine, then add a hosted `windows-latest`
+   CI job (build plus unit tests; the GPU tests need a software driver there). Write the
+   job from a session on that machine, where the steps can be tried locally.
+
+Smaller things:
+
+- `clean_up()` on the apps is deliberately still there: it returns errors, and the owner
+  doesn't want RAII forced where errors need returning.
+- Many error messages are still "x invalid". `CODE_GOALS.md` asks for what failed and what
+  to do. The ones a user of the library can trigger were done; the rest are internal checks.
+- `ImguiGlfwVulkanSetup` accepts any GLFW window but nothing else. A GUI interface for
+  non-GLFW windows would be a separate, larger change.
+- `api-app` and the share producer use Vulkan directly, so they don't use `render_frame`.
 
 ## Current state
 
 | Branch | State |
 |:--|:--|
-| `main` | All high-, medium- and low-severity review fixes, GitHub Actions CI (GCC 14 + Clang 18 on lavapipe), and `share-app` with platform-neutral `SharedImage`/`Channel` interfaces and Linux, Windows and macOS backends. The Windows backends were built (MSVC 14.52, strict flags) and tested on Windows on 25 Nov 2026 (`windows-backend` merged at `352c491`). |
+| `main` | Everything in the handoff section above, on top of the November 2026 review fixes. CI builds with GCC 14 and Clang 19 on lavapipe (Linux) and Apple Clang on MoltenVK (macOS). The Windows backends were last built (MSVC 14.52, strict flags) and tested on Windows on 25 Nov 2026 (`windows-backend` merged at `352c491`). |
 
 ## 1. Windows backend (merged)
 
