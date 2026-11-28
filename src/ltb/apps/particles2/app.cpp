@@ -250,13 +250,7 @@ auto Particles2App::on_resize( glm::ivec2 const size ) -> utils::Result< void >
 auto Particles2App::rebuild_presentation( vlk::objs::Rebuild const rebuild )
     -> utils::Result< void >
 {
-    LTB_CHECK( presentation_.rebuild(
-        gpu_,
-        {
-            .rebuild   = rebuild,
-            .swapchain = presentation_.swapchain( ).settings( ),
-        }
-    ) );
+    LTB_CHECK( presentation_.rebuild( gpu_, { .rebuild = rebuild } ) );
 
     // Match the camera to the (possibly clamped) swapchain size.
     auto const extent = presentation_.swapchain( ).settings( ).extent;

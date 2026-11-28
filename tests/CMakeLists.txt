@@ -52,6 +52,10 @@ function(ltb_vlk_add_test_suite directory label)
     PROPERTIES
     LABELS
     ${label}
+    # Every test takes seconds at most. A frame that waits for a fence nothing will
+    # signal hangs forever, and this turns that into a failure.
+    TIMEOUT
+    60
   )
 endfunction()
 

@@ -43,6 +43,30 @@ All of this is merged into `main` (at `65da5bd`).
   Measured on macOS: 52% of lines, 42% of branches, counting files no test uses as 0%. CI
   uploads Linux coverage to Codecov.
 
+### Frame failure tests (branch `frame-fault-injection`)
+
+Step 1 of the next steps below.
+
+- `FailVulkanCall` can fail `vkAcquireNextImageKHR`, `vkQueueSubmit` and
+  `vkQueuePresentKHR`. The queue functions find their device through a replaced
+  `vkGetDeviceQueue` that remembers which device each queue came from.
+  `FailVulkanCallSettings` can limit a fault to a number of calls (`calls_to_fail`), or call
+  the real function and then report an error (`call_real_function`, for a present that
+  reports out of date).
+- `RenderFrameFaultTest` fails each step of `render_frame`, rebuilds the swapchain, and
+  checks that rendering continues without hangs or validation errors.
+- GPU and unit tests have a 60 s CTest timeout, so a hang fails instead of stalling CI.
+- Two bugs the tests found, now fixed:
+  - **A failed submit hung the next frame.** The fence was reset for a submission that
+    never happened, and the next frame waited on it forever (`render_frame` and
+    `submit_frame`). `VulkanCommandAndSync` now skips that wait.
+  - **A failed present left a semaphore signaled.** Reusing it was a validation error.
+    Abandoning a frame now waits for whichever semaphore nothing waited for. If that
+    cleanup submit fails too, the next frame retries it before acquiring an image, and
+    returns the error if it fails again.
+- `VulkanPresentation::rebuild` keeps the current swapchain settings unless new ones are
+  given (it used to reset them to defaults).
+
 ### How to check a change
 
 ```bash
@@ -56,7 +80,7 @@ cmake -S . -B build-no-gui -DCMAKE_BUILD_TYPE=Debug -DLTB_VLK_USE_STRICT_FLAGS=O
 cmake --build build-no-gui && ctest --test-dir build-no-gui
 ```
 
-- Last local result (macOS, Apple Clang 21, MoltenVK): 94 tests pass with the GUI, 93
+- Last local result (macOS, Apple Clang 21, MoltenVK): 105 tests pass with the GUI, 104
   without.
 - The example apps aren't tested automatically. Run the ones a change touches and watch
   the log for `[error]` and `Validation Layer:` lines. `share-app --display` plus
@@ -73,24 +97,20 @@ cmake --build build-no-gui && ctest --test-dir build-no-gui
   `FailVulkanCall` link trick has never been tried with MSVC. There is no Windows CI job.
 - **Linux**, for the frame changes: `render_frame`, `submit_frame` and the recovery path
   were only run on macOS. CI will show whether they pass on lavapipe.
-- **A real window resize.** `render_frame` returning `NeedsRebuild` (image acquire or
-  present reporting out of date) has never fired in a test: a headless surface never goes
-  out of date. Dragging a window edge in `objs-app` or `particles-app` would check it.
-- **Failing submit and present.** The recovery path handles them, but only a failing
-  recording function is tested.
-- **CI and Codecov.** Check that the latest run on `main` is green and that Codecov shows
-  the repository.
+- **A real window resize** after the `rebuild` settings change. Resizing worked before it
+  (checked by the owner on 28 Nov 2026), and `NeedsRebuild` is now tested by injecting
+  out-of-date results. Dragging a window edge in `particles2-app` would check the change.
+- **A suboptimal acquire.** `render_frame` keeps rendering and relies on the present also
+  reporting suboptimal to ask for a rebuild. If only the acquire reports it, no rebuild is
+  requested.
 
 ### Next steps, in order
 
 The library is meant for flight code that has to keep running when one thing fails, so
 robustness comes first.
 
-1. **Force the failures that are still untested.** Extend `FailVulkanCall` to
-   `vkAcquireNextImageKHR`, `vkQueueSubmit` and `vkQueuePresentKHR` and test each through
-   `render_frame`. Note that the queue functions take a `VkQueue`, not a `VkDevice`, so
-   their forwarding functions need another way to find the real function than
-   `vkGetDeviceProcAddr( device, ... )`.
+1. ~~**Force the failures that are still untested.**~~ Done, see "Frame failure tests"
+   above.
 2. **Test the classes that have no tests.** `vulkan_graphics_pipeline.cpp`,
    `vulkan_compute_pipeline.cpp`, `graphics_pipeline.cpp`, `dd/lines_pipeline_2.cpp` and
    all of `gui` are at 0%. Add creation and failure tests like
@@ -102,7 +122,9 @@ robustness comes first.
    keeps running through injected failures would show the intended pattern.
 5. **Windows.** Build and test on the Windows machine, then add a hosted `windows-latest`
    CI job (build plus unit tests; the GPU tests need a software driver there). Write the
-   job from a session on that machine, where the steps can be tried locally.
+   job from a session on that machine, where the steps can be tried locally. Worth doing
+   soon: `FailVulkanCall` now replaces eight Vulkan functions at link time, and that has
+   never been tried with MSVC.
 
 Smaller things:
 
@@ -233,9 +255,9 @@ then run on macOS 27.2 with an Apple M1 on 25 Nov 2026:
   "no alignment", because `sizeof` converts to a `vk::MemoryRequirements` with alignment 0.
   All call sites pass the device's alignment now, but the trap remains. Also,
   `append_memory_size_n` clears the layout despite its name.
-- **`VulkanPresentation::rebuild( { } )`** resets the swapchain settings to defaults instead of
-  keeping the ones it was created with. It also compares the requested size against the
-  clamped size it actually created.
+- **`VulkanPresentation::rebuild`** compares the requested size against the clamped size it
+  actually created, so `IfSizeChanged` can rebuild when nothing changed. (It used to reset
+  the swapchain settings too; that's fixed.)
 
 ### Smaller items (confirmed still open)
 

@@ -61,7 +61,7 @@ class VulkanBufferFailureTest
 // device is destroyed, which fails the test.
 TEST_P( VulkanBufferFailureTest, CreateReportsTheFailureAndCleansUp )
 {
-    auto const fault = FailVulkanCall{ GetParam( ), vk::Result::eErrorOutOfDeviceMemory };
+    auto const fault = FailVulkanCall{ GetParam( ) };
 
     auto const buffer = objs::VulkanBuffer::create( gpu( ), mapped_buffer_settings( ) );
 
