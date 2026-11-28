@@ -59,7 +59,11 @@ auto VulkanCommandAndSync::create(
     VulkanCommandAndSyncSettings const settings
 ) -> utils::Result< VulkanCommandAndSync >
 {
-    LTB_CHECK_VALID( settings.frame_count > 0U );
+    LTB_CHECK_VALID(
+        settings.frame_count > 0U,
+        "VulkanCommandAndSyncSettings::frame_count is the number of frames in flight and "
+        "has to be at least 1"
+    );
 
     auto const& device = gpu.device( );
 

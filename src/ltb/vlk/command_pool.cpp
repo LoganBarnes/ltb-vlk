@@ -24,7 +24,11 @@ auto CommandPool::create( Device const& device, CommandPoolSettings const settin
     -> utils::Result< CommandPool >
 {
 
-    LTB_CHECK_VALID( device.physical_device( ).queue_families( ).contains( settings.queue_type ) );
+    LTB_CHECK_VALID(
+        device.physical_device( ).queue_families( ).contains( settings.queue_type ),
+        "the device wasn't created with the queue type this command pool is for. Add it to "
+        "DeviceSettings::queue_flags"
+    );
     auto const queue_family_index
         = device.physical_device( ).queue_families( ).at( settings.queue_type );
 

@@ -6,6 +6,7 @@
 // project
 #include "ltb/vlk/objs/vulkan_gpu.hpp"
 #include "ltb/vlk/objs/vulkan_presentation.hpp"
+#include "ltb/window/external_glfw_window.hpp"
 #include "ltb/window/glfw_window.hpp"
 
 // external
@@ -37,8 +38,30 @@ auto ImguiGlfwVulkanSetup::create(
     DpiFontHandling const                dpi_handling
 ) -> utils::Result< ImguiGlfwVulkanSetup >
 {
+    return ImguiGlfwVulkanSetup::create( glfw_window.get( ), gpu, presentation, dpi_handling );
+}
+
+auto ImguiGlfwVulkanSetup::create(
+    window::ExternalGlfwWindow const&    glfw_window,
+    vlk::objs::VulkanGpu const&          gpu,
+    vlk::objs::VulkanPresentation const& presentation,
+    DpiFontHandling const                dpi_handling
+) -> utils::Result< ImguiGlfwVulkanSetup >
+{
+    return ImguiGlfwVulkanSetup::create( glfw_window.get( ), gpu, presentation, dpi_handling );
+}
+
+auto ImguiGlfwVulkanSetup::create(
+    GLFWwindow* const                    glfw_window,
+    vlk::objs::VulkanGpu const&          gpu,
+    vlk::objs::VulkanPresentation const& presentation,
+    DpiFontHandling const                dpi_handling
+) -> utils::Result< ImguiGlfwVulkanSetup >
+{
+    LTB_CHECK_VALID( nullptr != glfw_window, "ImGui needs a GLFW window to draw to" );
+
     LTB_CHECK( auto imgui_context, gui::initialize_imgui_context( ) );
-    LTB_CHECK( auto imgui_glfw, gui::initialize_imgui_glfw( glfw_window.get( ) ) );
+    LTB_CHECK( auto imgui_glfw, gui::initialize_imgui_glfw( glfw_window ) );
     LTB_CHECK( auto imgui_vulkan, gui::initialize_imgui_vulkan( gpu, presentation ) );
 
     auto& io = ImGui::GetIO( );
@@ -49,7 +72,7 @@ auto ImguiGlfwVulkanSetup::create(
         // Scale fonts by the window's current content scale, and keep them scaled if the
         // window moves to a monitor with a different DPI.
         auto content_scale = glm::vec2( 1.0F );
-        ::glfwGetWindowContentScale( glfw_window.get( ), &content_scale.x, &content_scale.y );
+        ::glfwGetWindowContentScale( glfw_window, &content_scale.x, &content_scale.y );
 
         ImGui::GetStyle( ).FontScaleDpi = content_scale.x;
         io.ConfigDpiScaleFonts          = true;

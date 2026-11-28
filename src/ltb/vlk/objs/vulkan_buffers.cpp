@@ -40,7 +40,10 @@ VulkanBuffers::VulkanBuffers(
 auto VulkanBuffers::create( VulkanGpu const& gpu, VulkanBuffersSettings const& settings )
     -> utils::Result< VulkanBuffers >
 {
-    LTB_CHECK_VALID( !settings.buffers.empty( ) );
+    LTB_CHECK_VALID(
+        !settings.buffers.empty( ),
+        "VulkanBuffersSettings::buffers needs at least one buffer"
+    );
 
     auto const& device = gpu.device( );
 

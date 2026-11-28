@@ -187,7 +187,7 @@ auto get_vulkan_instance_extensions( ) -> utils::Result< std::vector< char const
 auto create_vulkan_surface( GLFWwindow* const window, vk::Instance const& instance )
     -> utils::Result< vk::SurfaceKHR >
 {
-    LTB_CHECK_VALID( nullptr != window );
+    LTB_CHECK_VALID( nullptr != window, "a surface needs a GLFW window to present to" );
 
     auto* surface = VkSurfaceKHR{ };
     VK_CHECK( vk::Result{ ::glfwCreateWindowSurface( instance, window, nullptr, &surface ) } );

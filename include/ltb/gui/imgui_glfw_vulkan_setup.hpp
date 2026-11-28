@@ -29,8 +29,24 @@ enum class DpiFontHandling
 class ImguiGlfwVulkanSetup
 {
 public:
+    /// \brief For any GLFW window, including one this library doesn't own. `gpu` has to
+    ///        have been created for the same window. Fails if `glfw_window` is null.
+    static auto create(
+        GLFWwindow*                          glfw_window,
+        vlk::objs::VulkanGpu const&          gpu,
+        vlk::objs::VulkanPresentation const& presentation,
+        DpiFontHandling                      dpi_handling = DpiFontHandling::Scale
+    ) -> utils::Result< ImguiGlfwVulkanSetup >;
+
     static auto create(
         window::GlfwWindow const&            glfw_window,
+        vlk::objs::VulkanGpu const&          gpu,
+        vlk::objs::VulkanPresentation const& presentation,
+        DpiFontHandling                      dpi_handling = DpiFontHandling::Scale
+    ) -> utils::Result< ImguiGlfwVulkanSetup >;
+
+    static auto create(
+        window::ExternalGlfwWindow const&    glfw_window,
         vlk::objs::VulkanGpu const&          gpu,
         vlk::objs::VulkanPresentation const& presentation,
         DpiFontHandling                      dpi_handling = DpiFontHandling::Scale

@@ -28,7 +28,11 @@ auto LinesPipeline2::create(
     LinesPipeline2Settings const&   settings
 ) -> utils::Result< LinesPipeline2 >
 {
-    LTB_CHECK_VALID( settings.frame_count > 0U );
+    LTB_CHECK_VALID(
+        settings.frame_count > 0U,
+        "LinesPipeline2Settings::frame_count is the number of frames in flight and has to "
+        "be at least 1"
+    );
 
     auto shader_modules = std::vector< ShaderModuleSettings >{
         {
@@ -134,7 +138,7 @@ auto LinesPipeline2::add_mesh(
     vk::Queue const&       queue
 ) -> utils::Result< SimpleMeshUniforms* >
 {
-    LTB_CHECK_VALID( !mesh.positions.empty( ) );
+    LTB_CHECK_VALID( !mesh.positions.empty( ), "the mesh has no positions to draw" );
 
     auto const vertex_count   = static_cast< uint32 >( mesh.positions.size( ) );
     auto const positions_size = vertex_count * SimpleMesh2::position_size_bytes;

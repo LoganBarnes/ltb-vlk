@@ -22,7 +22,7 @@ ImageView::ImageView( ImageViewSettings settings, vk::UniqueImageView image_view
 auto ImageView::create( Device const& device, ImageViewSettings settings )
     -> utils::Result< ImageView >
 {
-    LTB_CHECK_VALID( nullptr != settings.image );
+    LTB_CHECK_VALID( nullptr != settings.image, "ImageViewSettings::image has to be set" );
 
     auto const create_info = vk::ImageViewCreateInfo{ }
                                  .setImage( settings.image )
