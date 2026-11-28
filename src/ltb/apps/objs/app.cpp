@@ -253,23 +253,14 @@ auto ObjsApp::clean_up( ) -> utils::Result< void >
 
 auto ObjsApp::render( ) -> utils::Result< void >
 {
-    LTB_CHECK( auto const maybe_frame, cmd_and_sync_.start_frame( presentation_.swapchain( ) ) );
-
-    if ( !maybe_frame.has_value( ) )
-    {
-        // The swapchain is out of date.
-        return this->rebuild_presentation( vlk::objs::Rebuild::Always );
-    }
-
-    auto const& frame = maybe_frame.value( );
-
-    LTB_CHECK( this->record_render_commands( frame ) );
-    LTB_CHECK( cmd_and_sync_.end_frame( frame, graphics_queue_ ) );
     LTB_CHECK(
         auto const swapchain_status,
-        cmd_and_sync_.present_frame( frame, presentation_.swapchain( ), present_queue_ )
+        cmd_and_sync_.render_frame(
+            presentation_.swapchain( ),
+            { .submit_queue = graphics_queue_, .present_queue = present_queue_ },
+            std::bind_front( &ObjsApp::record_render_commands, this )
+        )
     );
-    cmd_and_sync_.increment_frame( );
 
     if ( vlk::objs::SwapchainStatus::NeedsRebuild == swapchain_status )
     {
@@ -280,25 +271,20 @@ auto ObjsApp::render( ) -> utils::Result< void >
 
 auto ObjsApp::record_render_commands( vlk::objs::FrameInfo const& frame ) -> utils::Result< void >
 {
-    VK_CHECK( frame.command_buffer.begin( vk::CommandBufferBeginInfo{ } ) );
-
-    LTB_CHECK( presentation_.begin_render_pass( {
-        .command_buffer    = frame.command_buffer,
-        .image_index       = frame.image_index,
-        .color_clear_value = { 0.35F, 0.35F, 0.35F, 1.0F },
-    } ) );
+    // The render pass ends when `render_pass` goes out of scope.
+    LTB_CHECK(
+        auto const render_pass,
+        presentation_.begin_render_pass( {
+            .command_buffer    = frame.command_buffer,
+            .image_index       = frame.image_index,
+            .color_clear_value = { 0.35F, 0.35F, 0.35F, 1.0F },
+        } )
+    );
 
     graphics_.pipeline( ).bind( frame.command_buffer );
-
     LTB_CHECK( graphics_.pipeline( ).bind_descriptor_sets( frame ) );
 
-    LTB_CHECK( graphics_.draw_meshes( frame ) );
-
-    frame.command_buffer.endRenderPass( );
-
-    VK_CHECK( frame.command_buffer.end( ) );
-
-    return utils::success( );
+    return graphics_.draw_meshes( frame );
 }
 
 } // namespace ltb

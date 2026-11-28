@@ -60,6 +60,27 @@ struct BeginRenderPassSettings
     std::optional< vk::Rect2D >   scissor     = std::nullopt;
 };
 
+/// \brief A render pass that is being recorded. It is ended when this object is destroyed,
+///        so record the pass's commands while it is in scope.
+class RenderPassScope
+{
+public:
+    explicit RenderPassScope( vk::CommandBuffer command_buffer );
+    ~RenderPassScope( );
+
+    // No copy
+    RenderPassScope( RenderPassScope const& )                    = delete;
+    auto operator=( RenderPassScope const& ) -> RenderPassScope& = delete;
+
+    // Moving hands over the job of ending the render pass.
+    RenderPassScope( RenderPassScope&& other ) noexcept;
+    auto operator=( RenderPassScope&& other ) noexcept -> RenderPassScope&;
+
+private:
+    /// \brief Null if another scope took over, or the render pass has ended.
+    vk::CommandBuffer command_buffer_;
+};
+
 /// \brief Everything needed to render to a window: the swapchain, its image views, an
 ///        optional depth buffer, the render pass and one framebuffer per swapchain image.
 class VulkanPresentation
@@ -76,7 +97,11 @@ public:
     auto rebuild( VulkanGpu const& gpu, VulkanPresentationRebuildSettings settings )
         -> utils::Result< void >;
 
-    auto begin_render_pass( BeginRenderPassSettings const& settings ) -> utils::Result< void >;
+    /// \brief Begins the render pass for one swapchain image, with the viewport and scissor
+    ///        set. The render pass ends when the returned scope is destroyed.
+    [[nodiscard( "The render pass ends when the scope is destroyed" )]]
+    auto begin_render_pass( BeginRenderPassSettings const& settings )
+        -> utils::Result< RenderPassScope >;
 
     [[nodiscard( "Const getter" )]]
     auto swapchain( ) const -> Swapchain const&;

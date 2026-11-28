@@ -103,6 +103,11 @@ private:
         vlk::objs::VulkanBuffer const&           camera_ubo
     ) -> utils::Result< void >;
 
+    /// \brief The compute pass that hasn't been waited for yet, if any, as something for the
+    ///        next submission to wait for at `stage`. Each pass can only be waited for once.
+    auto take_compute_semaphore( vk::PipelineStageFlags stage )
+        -> std::vector< vlk::objs::SemaphoreAndStage >;
+
     auto compute( ) -> utils::Result< void >;
     auto record_compute_commands( vlk::objs::FrameInfo const& frame ) -> utils::Result< void >;
 

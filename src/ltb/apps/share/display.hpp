@@ -133,6 +133,7 @@ private:
     auto send_releases( uint32 frame_index ) -> void;
 
     auto render( ) -> utils::Result< void >;
+    auto record_frame( vlk::objs::FrameInfo const& frame ) -> utils::Result< void >;
     auto record_copies( vlk::objs::FrameInfo const& frame ) -> void;
     auto record_tiles( vlk::objs::FrameInfo const& frame ) -> void;
     auto rebuild_presentation( vlk::objs::Rebuild rebuild ) -> utils::Result< void >;

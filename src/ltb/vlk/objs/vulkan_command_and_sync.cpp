@@ -101,33 +101,20 @@ auto VulkanCommandAndSync::create(
     };
 }
 
-auto VulkanCommandAndSync::start_frame( Swapchain const& swapchain )
+auto VulkanCommandAndSync::start_frame( Swapchain const& swapchain, FrameCommands const commands )
     -> utils::Result< std::optional< FrameInfo > >
 {
-    return start_frame( swapchain, ResetCommandBuffer::Yes );
-}
+    LTB_CHECK( auto frame, this->start_frame( commands ) );
 
-auto VulkanCommandAndSync::start_frame(
-    Swapchain const&         swapchain,
-    ResetCommandBuffer const reset_command_buffer
-) -> utils::Result< std::optional< FrameInfo > >
-{
-    constexpr auto max_possible_timeout = std::numeric_limits< uint64 >::max( );
-
-    auto const  frame_objects             = this->get_frame_objects( );
-    auto const& command_buffer            = frame_objects.command_buffer;
-    auto const& in_flight_fence           = frame_objects.frame_fence;
-    auto const& image_available_semaphore = frame_objects.frame_semaphore;
-
-    auto const     fences       = std::array{ in_flight_fence };
-    constexpr auto wait_for_all = true;
-    VK_CHECK( device_.waitForFences( fences, wait_for_all, max_possible_timeout ) );
+    constexpr auto max_possible_timeout      = std::numeric_limits< uint64 >::max( );
+    auto const     image_available_semaphore = this->get_frame_objects( ).frame_semaphore;
 
     auto const image_index_result = device_.acquireNextImageKHR(
         swapchain.get( ),
         max_possible_timeout,
         image_available_semaphore
     );
+
     if ( image_index_result.result == vk::Result::eErrorOutOfDateKHR )
     {
         // Swapchain needs to be recreated. Not a real error.
@@ -142,31 +129,14 @@ auto VulkanCommandAndSync::start_frame(
         );
     }
     // Suboptimal is a success code: the image is acquired and the semaphore will be
-    // signaled, so keep rendering and let the resize handler rebuild the swapchain.
-    auto const image_index = image_index_result.value;
+    // signaled, so keep rendering. Presenting reports that a rebuild is needed.
+    frame.image_semaphore = image_available_semaphore;
+    frame.image_index     = image_index_result.value;
 
-    if ( ResetCommandBuffer::Yes == reset_command_buffer )
-    {
-        constexpr auto reset_flags = vk::CommandBufferResetFlags{ };
-        VK_CHECK( command_buffer.reset( reset_flags ) );
-    }
-
-    return FrameInfo{
-        .command_buffer  = command_buffer,
-        .frame_fence     = in_flight_fence,
-        .frame_index     = frame_index_,
-        .image_semaphore = image_available_semaphore,
-        .image_index     = image_index,
-    };
+    return frame;
 }
 
-auto VulkanCommandAndSync::start_frame( ) -> utils::Result< std::optional< FrameInfo > >
-{
-    return start_frame( ResetCommandBuffer::Yes );
-}
-
-auto VulkanCommandAndSync::start_frame( ResetCommandBuffer const reset_command_buffer )
-    -> utils::Result< std::optional< FrameInfo > >
+auto VulkanCommandAndSync::start_frame( FrameCommands const commands ) -> utils::Result< FrameInfo >
 {
     constexpr auto max_possible_timeout = std::numeric_limits< uint64 >::max( );
 
@@ -178,7 +148,7 @@ auto VulkanCommandAndSync::start_frame( ResetCommandBuffer const reset_command_b
     constexpr auto wait_for_all = true;
     VK_CHECK( device_.waitForFences( fences, wait_for_all, max_possible_timeout ) );
 
-    if ( ResetCommandBuffer::Yes == reset_command_buffer )
+    if ( FrameCommands::RecordEachFrame == commands )
     {
         constexpr auto reset_flags = vk::CommandBufferResetFlags{ };
         VK_CHECK( command_buffer.reset( reset_flags ) );
@@ -191,6 +161,26 @@ auto VulkanCommandAndSync::start_frame( ResetCommandBuffer const reset_command_b
         .image_semaphore = nullptr,
         .image_index     = std::numeric_limits< uint32 >::max( ),
     };
+}
+
+auto VulkanCommandAndSync::begin_commands( FrameInfo const& frame, FrameCommands const commands )
+    -> utils::Result< void >
+{
+    if ( FrameCommands::RecordEachFrame == commands )
+    {
+        VK_CHECK( frame.command_buffer.begin( vk::CommandBufferBeginInfo{ } ) );
+    }
+    return utils::success( );
+}
+
+auto VulkanCommandAndSync::end_commands( FrameInfo const& frame, FrameCommands const commands )
+    -> utils::Result< void >
+{
+    if ( FrameCommands::RecordEachFrame == commands )
+    {
+        VK_CHECK( frame.command_buffer.end( ) );
+    }
+    return utils::success( );
 }
 
 auto VulkanCommandAndSync::get_frame_objects( ) -> FrameObjects
@@ -235,30 +225,39 @@ auto VulkanCommandAndSync::get_present_semaphore( FrameInfo const& frame )
     return image_semaphores_[ frame.image_index ].get( );
 }
 
-auto VulkanCommandAndSync::end_frame( FrameInfo const& frame, vk::Queue const& submit_queue )
-    -> utils::Result< void >
+auto VulkanCommandAndSync::submit_for_present(
+    FrameInfo const&           frame,
+    RenderFrameSettings const& settings
+) -> utils::Result< void >
 {
     LTB_CHECK( auto const render_finished_semaphore, this->get_present_semaphore( frame ) );
 
-    auto wait_until_signaled = std::vector< SemaphoreAndStage >{
-        {
-            .semaphore = frame.image_semaphore,
-            .stage     = vk::PipelineStageFlagBits::eColorAttachmentOutput,
-        },
-    };
+    auto wait_until_signaled = settings.wait_until_signaled;
+    wait_until_signaled.push_back( {
+        .semaphore = frame.image_semaphore,
+        .stage     = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+    } );
 
-    auto const signal_when_finished = std::vector{ render_finished_semaphore };
-
-    return this->end_frame( frame, wait_until_signaled, signal_when_finished, submit_queue );
+    return this->submit(
+        frame,
+        wait_until_signaled,
+        { render_finished_semaphore },
+        settings.submit_queue
+    );
 }
 
-auto VulkanCommandAndSync::end_frame(
+auto VulkanCommandAndSync::submit(
     FrameInfo const&                        frame,
     std::vector< SemaphoreAndStage > const& wait_until_signaled,
     std::vector< vk::Semaphore > const&     signal_when_finished,
     vk::Queue const&                        submit_queue
 ) -> utils::Result< void >
 {
+    LTB_CHECK_VALID(
+        submit_queue,
+        "the frame settings need a submit_queue (e.g. the device's graphics queue)"
+    );
+
     auto const wait_semaphores = wait_until_signaled | std::views::transform( GetSemaphore{ } )
                                | std::ranges::to< std::vector >( );
     auto const wait_stages     = wait_until_signaled | std::views::transform( GetStage{ } )
@@ -285,6 +284,10 @@ auto VulkanCommandAndSync::present_frame(
     vk::Queue const& present_queue
 ) -> utils::Result< SwapchainStatus >
 {
+    LTB_CHECK_VALID(
+        present_queue,
+        "RenderFrameSettings::present_queue has to be set (the device's surface queue)"
+    );
     LTB_CHECK( auto const render_finished_semaphore, this->get_present_semaphore( frame ) );
 
     auto const present_info = vk::PresentInfoKHR{ }

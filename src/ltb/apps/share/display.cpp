@@ -484,43 +484,41 @@ auto ShareDisplay::send_releases( uint32 const frame_index ) -> void
 
 auto ShareDisplay::render( ) -> utils::Result< void >
 {
-    LTB_CHECK( auto const maybe_frame, cmd_and_sync_.start_frame( presentation_.swapchain( ) ) );
-    if ( !maybe_frame.has_value( ) )
-    {
-        // The swapchain is out of date.
-        return this->rebuild_presentation( vlk::objs::Rebuild::Always );
-    }
-    auto const& frame = maybe_frame.value( );
-
-    // `start_frame` waited for this frame slot's previous work, so the producer images it
-    // copied from can be handed back.
-    this->send_releases( frame.frame_index );
-
-    VK_CHECK( frame.command_buffer.begin( vk::CommandBufferBeginInfo{ } ) );
-
-    this->record_copies( frame );
-
-    LTB_CHECK( presentation_.begin_render_pass( {
-        .command_buffer    = frame.command_buffer,
-        .image_index       = frame.image_index,
-        .color_clear_value = { 0.08F, 0.08F, 0.1F, 1.0F },
-    } ) );
-    this->record_tiles( frame );
-    frame.command_buffer.endRenderPass( );
-
-    VK_CHECK( frame.command_buffer.end( ) );
-
-    LTB_CHECK( cmd_and_sync_.end_frame( frame, graphics_queue_ ) );
     LTB_CHECK(
         auto const swapchain_status,
-        cmd_and_sync_.present_frame( frame, presentation_.swapchain( ), present_queue_ )
+        cmd_and_sync_.render_frame(
+            presentation_.swapchain( ),
+            { .submit_queue = graphics_queue_, .present_queue = present_queue_ },
+            std::bind_front( &ShareDisplay::record_frame, this )
+        )
     );
-    cmd_and_sync_.increment_frame( );
 
     if ( vlk::objs::SwapchainStatus::NeedsRebuild == swapchain_status )
     {
         return this->rebuild_presentation( vlk::objs::Rebuild::Always );
     }
+    return utils::success( );
+}
+
+auto ShareDisplay::record_frame( vlk::objs::FrameInfo const& frame ) -> utils::Result< void >
+{
+    // The frame waited for this frame slot's previous work, so the producer images it
+    // copied from can be handed back.
+    this->send_releases( frame.frame_index );
+
+    this->record_copies( frame );
+
+    // The render pass ends when `render_pass` goes out of scope.
+    LTB_CHECK(
+        auto const render_pass,
+        presentation_.begin_render_pass( {
+            .command_buffer    = frame.command_buffer,
+            .image_index       = frame.image_index,
+            .color_clear_value = { 0.08F, 0.08F, 0.1F, 1.0F },
+        } )
+    );
+    this->record_tiles( frame );
+
     return utils::success( );
 }
 

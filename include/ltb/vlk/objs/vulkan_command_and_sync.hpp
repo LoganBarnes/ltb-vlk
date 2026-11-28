@@ -12,6 +12,12 @@
 #include "ltb/vlk/objs/vulkan_gpu.hpp"
 #include "ltb/vlk/semaphore.hpp"
 
+// standard
+#include <concepts>
+#include <functional>
+#include <optional>
+#include <vector>
+
 namespace ltb::vlk::objs
 {
 
@@ -23,10 +29,16 @@ struct VulkanCommandAndSyncSettings
     CommandPoolSettings command_pool = { };
 };
 
-enum class ResetCommandBuffer
+/// \brief How a frame's command buffer gets its commands.
+enum class FrameCommands
 {
-    No,
-    Yes,
+    /// \brief The command buffer is reset and recorded again every frame. The frame
+    ///        functions begin and end the recording around the callback.
+    RecordEachFrame,
+
+    /// \brief The command buffers were recorded once, up front (see
+    ///        `get_frame_objects( frame_index )`), and are submitted as they are.
+    RecordedOnce,
 };
 
 struct FrameObjects
@@ -61,52 +73,118 @@ enum class SwapchainStatus
     NeedsRebuild,
 };
 
+/// \brief Settings for `VulkanCommandAndSync::submit_frame`.
+struct SubmitFrameSettings
+{
+    vk::Queue     submit_queue = nullptr;
+    FrameCommands commands     = FrameCommands::RecordEachFrame;
+
+    /// \brief Work that has to finish before this frame's commands run, e.g. the semaphore
+    ///        an earlier `submit_frame` returned.
+    std::vector< SemaphoreAndStage > wait_until_signaled = { };
+};
+
+/// \brief Settings for `VulkanCommandAndSync::render_frame`.
+struct RenderFrameSettings
+{
+    vk::Queue     submit_queue  = nullptr;
+    vk::Queue     present_queue = nullptr;
+    FrameCommands commands      = FrameCommands::RecordEachFrame;
+
+    /// \brief Work that has to finish before this frame's commands run, e.g. the semaphore
+    ///        `submit_frame` returned for a compute pass. The swapchain image is always
+    ///        waited for.
+    std::vector< SemaphoreAndStage > wait_until_signaled = { };
+};
+
+/// \brief A function the frame functions call to record a frame's commands (or to update
+///        anything else the frame needs, such as uniforms). An error it returns ends the
+///        frame without submitting anything.
+template < typename Function >
+concept RecordsFrame = requires( Function&& function, FrameInfo const& frame ) {
+    {
+        std::invoke( std::forward< Function >( function ), frame )
+    } -> std::same_as< utils::Result< void > >;
+};
+
+/// \brief A command buffer, fence and semaphore for each frame in flight, and the steps
+///        that turn recorded commands into a finished frame.
 class VulkanCommandAndSync
 {
 public:
     static auto create( VulkanGpu const& gpu, VulkanCommandAndSyncSettings settings )
         -> utils::Result< VulkanCommandAndSync >;
 
-    /// \brief Waits for this frame slot's previous work, then acquires the next swapchain image.
+    /// \brief Runs one frame that is presented to `swapchain`.
     ///
-    /// Returns `std::nullopt` if the swapchain is out of date; rebuild it (e.g.
-    /// `VulkanPresentation::rebuild( gpu, { .rebuild = Rebuild::Always } )`) and try again next
-    /// frame.
+    /// Waits for this frame slot's previous work, acquires a swapchain image, calls
+    /// `record` to record the commands, submits them, presents the image and moves on to
+    /// the next frame slot. `record` is called with the frame's command buffer already
+    /// recording (unless the commands were recorded once, up front).
     ///
-    /// If a frame is returned, its `image_semaphore` will be signaled, so the frame must be
-    /// submitted with `end_frame`. An error between `start_frame` and `end_frame` leaves the
-    /// semaphore signaled and the frame slot unusable, so treat it as fatal.
-    auto start_frame( Swapchain const& swapchain ) -> utils::Result< std::optional< FrameInfo > >;
-    auto start_frame( Swapchain const& swapchain, ResetCommandBuffer reset_command_buffer )
-        -> utils::Result< std::optional< FrameInfo > >;
+    /// Returns `NeedsRebuild` if the swapchain no longer matches the surface: rebuild it
+    /// (e.g. `VulkanPresentation::rebuild( gpu, { .rebuild = Rebuild::Always } )`) before
+    /// the next frame. If the image couldn't be acquired, `record` isn't called.
+    ///
+    /// An error from `record`, or from submitting, leaves an acquired image that was never
+    /// presented, so treat an error from this function as fatal.
+    template < RecordsFrame Record >
+    auto
+    render_frame( Swapchain const& swapchain, RenderFrameSettings const& settings, Record&& record )
+        -> utils::Result< SwapchainStatus >
+    {
+        LTB_CHECK( auto const maybe_frame, this->start_frame( swapchain, settings.commands ) );
+        if ( !maybe_frame.has_value( ) )
+        {
+            return SwapchainStatus::NeedsRebuild;
+        }
+        auto const& frame = maybe_frame.value( );
 
-    auto start_frame( ) -> utils::Result< std::optional< FrameInfo > >;
-    auto start_frame( ResetCommandBuffer reset_command_buffer )
-        -> utils::Result< std::optional< FrameInfo > >;
+        LTB_CHECK( this->begin_commands( frame, settings.commands ) );
+        LTB_CHECK( std::invoke( std::forward< Record >( record ), frame ) );
+        LTB_CHECK( this->end_commands( frame, settings.commands ) );
 
+        LTB_CHECK( this->submit_for_present( frame, settings ) );
+        LTB_CHECK(
+            auto const status,
+            this->present_frame( frame, swapchain, settings.present_queue )
+        );
+        this->increment_frame( );
+
+        return status;
+    }
+
+    /// \brief Runs one frame that isn't presented (e.g. a compute pass).
+    ///
+    /// Waits for this frame slot's previous work, calls `record` to record the commands,
+    /// submits them and moves on to the next frame slot. Returns a semaphore that is
+    /// signaled when the submitted work finishes. Something has to wait for it before
+    /// this frame slot comes around again: pass it to the next `submit_frame` or
+    /// `render_frame` in `wait_until_signaled`.
+    template < RecordsFrame Record >
+    auto submit_frame( SubmitFrameSettings const& settings, Record&& record )
+        -> utils::Result< vk::Semaphore >
+    {
+        LTB_CHECK( auto const frame, this->start_frame( settings.commands ) );
+
+        LTB_CHECK( this->begin_commands( frame, settings.commands ) );
+        LTB_CHECK( std::invoke( std::forward< Record >( record ), frame ) );
+        LTB_CHECK( this->end_commands( frame, settings.commands ) );
+
+        auto const finished = this->get_frame_objects( ).frame_semaphore;
+        LTB_CHECK(
+            this->submit( frame, settings.wait_until_signaled, { finished }, settings.submit_queue )
+        );
+        this->increment_frame( );
+
+        return finished;
+    }
+
+    /// \brief The current frame slot's objects.
     auto get_frame_objects( ) -> FrameObjects;
+
+    /// \brief A frame slot's objects, e.g. to record its command buffer once, up front.
     auto get_frame_objects( uint32 frame_index ) -> utils::Result< FrameObjects >;
-    auto get_present_semaphore( FrameInfo const& frame ) -> utils::Result< vk::Semaphore >;
-
-    auto end_frame( FrameInfo const& frame, vk::Queue const& submit_queue )
-        -> utils::Result< void >;
-
-    auto end_frame(
-        FrameInfo const&                        frame,
-        std::vector< SemaphoreAndStage > const& wait_until_signaled,
-        std::vector< vk::Semaphore > const&     signal_when_finished,
-        vk::Queue const&                        submit_queue
-    ) -> utils::Result< void >;
-
-    /// \brief Presents the frame's swapchain image. `NeedsRebuild` means the swapchain no
-    ///        longer matches the surface (out of date or suboptimal) and should be rebuilt.
-    auto present_frame(
-        FrameInfo const& frame,
-        Swapchain const& swapchain,
-        vk::Queue const& present_queue
-    ) -> utils::Result< SwapchainStatus >;
-
-    auto increment_frame( ) -> void;
 
     [[nodiscard( "Const getter" )]] auto frame_index( ) const -> uint32;
     [[nodiscard( "Const getter" )]] auto previous_frame( ) const -> uint32;
@@ -142,6 +220,43 @@ private:
         std::vector< Semaphore >     frame_semaphores,
         std::vector< Semaphore >     image_semaphores
     );
+
+    /// \brief Waits for this frame slot's previous work, then acquires the next swapchain
+    ///        image. Returns `std::nullopt` if the swapchain is out of date.
+    auto start_frame( Swapchain const& swapchain, FrameCommands commands )
+        -> utils::Result< std::optional< FrameInfo > >;
+
+    /// \brief Waits for this frame slot's previous work.
+    auto start_frame( FrameCommands commands ) -> utils::Result< FrameInfo >;
+
+    // Begin and end recording, unless the commands were recorded once.
+    auto begin_commands( FrameInfo const& frame, FrameCommands commands ) -> utils::Result< void >;
+    auto end_commands( FrameInfo const& frame, FrameCommands commands ) -> utils::Result< void >;
+
+    /// \brief Submits the frame so it waits for its swapchain image (and anything in the
+    ///        settings) and signals the semaphore `present_frame` waits for.
+    auto submit_for_present( FrameInfo const& frame, RenderFrameSettings const& settings )
+        -> utils::Result< void >;
+
+    auto submit(
+        FrameInfo const&                        frame,
+        std::vector< SemaphoreAndStage > const& wait_until_signaled,
+        std::vector< vk::Semaphore > const&     signal_when_finished,
+        vk::Queue const&                        submit_queue
+    ) -> utils::Result< void >;
+
+    /// \brief The semaphore that says the frame's swapchain image is ready to present.
+    auto get_present_semaphore( FrameInfo const& frame ) -> utils::Result< vk::Semaphore >;
+
+    /// \brief Presents the frame's swapchain image. `NeedsRebuild` means the swapchain no
+    ///        longer matches the surface (out of date or suboptimal) and should be rebuilt.
+    auto present_frame(
+        FrameInfo const& frame,
+        Swapchain const& swapchain,
+        vk::Queue const& present_queue
+    ) -> utils::Result< SwapchainStatus >;
+
+    auto increment_frame( ) -> void;
 
     /// \brief The device everything here was created from (not owned).
     vk::Device device_;
