@@ -100,8 +100,8 @@ cmake --build build-coverage
 scripts/coverage.sh build-coverage   # Prints totals, writes build-coverage/coverage/html
 ```
 
-Source files that no test uses are counted as 0%. The macOS CI job runs this, puts the totals
-in the run's summary, attaches the HTML report and uploads the results to Codecov.
+Source files that no test uses are counted as 0%. The Linux Clang CI job runs this, puts the
+totals in the run's summary, attaches the HTML report and uploads the results to Codecov.
 
 ## Examples
 
