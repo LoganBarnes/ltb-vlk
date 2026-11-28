@@ -6,64 +6,21 @@
 // project
 #include "ltb/vlk/check.hpp"
 #include "ltb/vlk/graphics_pipeline.hpp"
-#include "ltb/window/glfw_context.hpp"
-#include "ltb/window/glfw_window.hpp"
+#include "ltb/window/window.hpp"
 
 // external
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <spdlog/spdlog.h>
 
 // standard
-#include <algorithm>
-#include <span>
 #include <string_view>
 
 namespace ltb::vlk::objs
 {
-namespace
-{
-
-/// \brief Adds the instance extensions GLFW needs to create a surface, skipping duplicates.
-auto append_glfw_instance_extensions( std::vector< char const* >& extensions )
-    -> utils::Result< void >
-{
-    auto               count         = uint32_t{ 0 };
-    auto const** const glfw_required = ::glfwGetRequiredInstanceExtensions( &count );
-    if ( nullptr == glfw_required )
-    {
-        return LTB_MAKE_UNEXPECTED_ERROR(
-            "::glfwGetRequiredInstanceExtensions() failed: GLFW isn't initialized or Vulkan "
-            "surfaces aren't supported"
-        );
-    }
-
-    for ( auto const* const required : std::span{ glfw_required, count } )
-    {
-        auto const same_name = [ required ]( char const* const extension ) {
-            return std::string_view{ extension } == required;
-        };
-        if ( std::ranges::none_of( extensions, same_name ) )
-        {
-            extensions.push_back( required );
-        }
-    }
-    return utils::success( );
-}
-
-} // namespace
 
 VulkanGpu::VulkanGpu( ) = default;
 
-VulkanGpu::VulkanGpu( window::GlfwContext& glfw_context, window::GlfwWindow& glfw_window )
-    : glfw_context_( &glfw_context )
-    , glfw_window_( &glfw_window )
-{
-    surface_.emplace( glfw_window, instance_ );
-}
-
-VulkanGpu::VulkanGpu( GLFWwindow* const window )
-    : external_window_( window )
+VulkanGpu::VulkanGpu( window::Window const& window )
+    : window_( &window )
 {
     surface_.emplace( window, instance_ );
 }
@@ -77,18 +34,9 @@ auto VulkanGpu::initialize( VulkanGpuSettings settings ) -> utils::Result< void 
 
     if ( this->has_surface( ) )
     {
-        if ( nullptr != glfw_context_ )
-        {
-            LTB_CHECK_VALID( glfw_context_->is_initialized( ) );
-            LTB_CHECK_VALID( glfw_window_->is_initialized( ) );
-        }
-        else
-        {
-            LTB_CHECK_VALID( nullptr != external_window_ );
-            LTB_CHECK( append_glfw_instance_extensions( settings.instance.extensions ) );
-        }
+        LTB_CHECK_VALID( window_->is_initialized( ) );
 
-        LTB_CHECK( instance_.initialize( std::move( settings.instance ), glfw_context_ ) );
+        LTB_CHECK( instance_.initialize( std::move( settings.instance ), window_ ) );
         LTB_CHECK( surface_->initialize( ) );
         LTB_CHECK(
             physical_device_.initialize( std::move( settings.device ), &surface_.value( ) )

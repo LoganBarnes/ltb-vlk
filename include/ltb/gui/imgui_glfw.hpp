@@ -4,6 +4,7 @@
 #pragma once
 
 // project
+#include "ltb/gui/requires_gui.hpp"
 #include "ltb/utils/result.hpp"
 
 // external

@@ -16,6 +16,13 @@
 namespace ltb::vlk
 {
 
+/// \brief True if tests have to fail, instead of skip, when no Vulkan device is usable.
+inline auto gpu_is_required( ) -> bool
+{
+    auto const* const require_gpu = std::getenv( "LTB_VLK_REQUIRE_GPU" );
+    return ( nullptr != require_gpu ) && ( std::string_view{ require_gpu } == "1" );
+}
+
 /// \brief Creates a windowless Vulkan instance and device for each test.
 ///
 /// Tests are skipped (not failed) when no Vulkan device is available, so this
@@ -28,8 +35,7 @@ protected:
     {
         if ( auto const result = gpu_.initialize( { } ); !result )
         {
-            auto const* const require_gpu = std::getenv( "LTB_VLK_REQUIRE_GPU" );
-            if ( ( nullptr != require_gpu ) && ( std::string_view{ require_gpu } == "1" ) )
+            if ( gpu_is_required( ) )
             {
                 FAIL( ) << "No usable Vulkan device (LTB_VLK_REQUIRE_GPU=1): "
                         << result.error( ).error_message( );

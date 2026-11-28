@@ -8,7 +8,7 @@
 #include "ltb/exec/update_loop.hpp"
 #include "ltb/vlk/objs/vulkan_buffer.hpp"
 #include "ltb/vlk/objs/vulkan_command_and_sync.hpp"
-#include "ltb/window/fwd.hpp"
+#include "ltb/window/glfw_window.hpp"
 
 namespace ltb
 {
@@ -34,7 +34,7 @@ private:
     window::GlfwContext& glfw_context_;
     window::GlfwWindow&  glfw_window_;
 
-    vlk::objs::VulkanGpu          gpu_            = { glfw_context_, glfw_window_ };
+    vlk::objs::VulkanGpu          gpu_            = { glfw_window_ };
     vk::Queue                     graphics_queue_ = nullptr;
     vk::Queue                     present_queue_  = nullptr;
     vlk::objs::VulkanPresentation presentation_   = { gpu_ };

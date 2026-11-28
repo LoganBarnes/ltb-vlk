@@ -14,7 +14,7 @@
 #include "ltb/vlk/objs/vulkan_image.hpp"
 #include "ltb/vlk/objs/vulkan_presentation.hpp"
 #include "ltb/vlk/shared_image.hpp"
-#include "ltb/window/fwd.hpp"
+#include "ltb/window/glfw_window.hpp"
 
 // standard
 #include <array>
@@ -94,7 +94,7 @@ private:
     window::GlfwWindow&  glfw_window_;
     DisplaySettings      settings_;
 
-    vlk::objs::VulkanGpu gpu_             = { glfw_context_, glfw_window_ };
+    vlk::objs::VulkanGpu gpu_             = { glfw_window_ };
     vk::Queue            graphics_queue_  = nullptr;
     vk::Queue            present_queue_   = nullptr;
     uint32               graphics_family_ = 0U;

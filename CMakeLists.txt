@@ -181,6 +181,8 @@ target_compile_definitions(
   PUBLIC
   # Public headers use std::min/std::max, which windows.h macros would break.
   $<$<PLATFORM_ID:Windows>:NOMINMAX>
+  # Headers that need ImGui refuse to compile without this (ltb/gui/requires_gui.hpp).
+  $<$<BOOL:${LTB_VLK_BUILD_GUI}>:LTB_VLK_HAS_GUI>
   PRIVATE
   $<$<PLATFORM_ID:Windows>:_CRT_SECURE_NO_WARNINGS>
 )

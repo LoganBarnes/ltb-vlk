@@ -27,7 +27,7 @@
 #include "ltb/vlk/shader_module.hpp"
 #include "ltb/vlk/surface.hpp"
 #include "ltb/vlk/swapchain.hpp"
-#include "ltb/window/fwd.hpp"
+#include "ltb/window/glfw_window.hpp"
 
 namespace ltb
 {

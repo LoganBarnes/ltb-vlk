@@ -9,6 +9,7 @@
 #include "ltb/vlk/check.hpp"
 #include "ltb/vlk/device_memory_utils.hpp"
 #include "ltb/vlk/ltb_vlk_config.hpp"
+#include "ltb/window/glfw_context.hpp"
 
 // external
 #include <spdlog/spdlog.h>
@@ -44,6 +45,8 @@ auto Particles2App::initialize( ) -> utils::Result< exec::UpdateLoopStatus >
     {
         return exec::UpdateLoopStatus{ };
     }
+    LTB_CHECK_VALID( glfw_context_.is_initialized( ) );
+    LTB_CHECK_VALID( glfw_window_.is_initialized( ) );
 
     LTB_CHECK( this->initialize_gpu_presentation( )
                    .and_then( &Particles2App::initialize_compute_pipeline )

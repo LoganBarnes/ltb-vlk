@@ -46,7 +46,9 @@ class Instance
 public:
     Instance( );
 
-    auto initialize( InstanceSettings settings, window::GlfwContext const* glfw )
+    /// \brief Creates the instance. If `window` isn't null, the extensions it needs to
+    ///        create a surface are enabled as well as the ones in `settings`.
+    auto initialize( InstanceSettings settings, window::Window const* window )
         -> utils::Result< void >;
 
     [[nodiscard( "Const getter" )]]

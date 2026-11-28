@@ -28,26 +28,11 @@ auto ShaderModule::initialize( ShaderModuleSettings settings ) -> utils::Result<
     }
     LTB_CHECK_VALID( device_.is_initialized( ) );
 
-    auto shader_module = vk::UniqueShaderModule{ };
-
-    if ( !settings.spirv_code.empty( ) )
+    // Embedded code is used as is. Otherwise the code is read from the file.
+    auto file_code = std::vector< uint32 >{ };
+    if ( settings.spirv_code.empty( ) )
     {
-        auto const create_info = vk::ShaderModuleCreateInfo{ }.setCode( settings.spirv_code );
-        VK_CHECK( shader_module, device_.get( ).createShaderModuleUnique( create_info ) );
-        spdlog::debug(
-            "vk::createShaderModuleUnique() for {} embedded SPIR-V words",
-            settings.spirv_code.size( )
-        );
-
-        // The module has its own copy.
-        settings.spirv_code = { };
-    }
-    else
-    {
-        LTB_CHECK(
-            auto const code,
-            utils::get_binary_file_contents< uint32 >( settings.spirv_file )
-        );
+        LTB_CHECK( file_code, utils::get_binary_file_contents< uint32 >( settings.spirv_file ) );
 
         if ( auto const file_size = std::filesystem::file_size( settings.spirv_file );
              0U != ( file_size % sizeof( uint32 ) ) )
@@ -58,10 +43,18 @@ auto ShaderModule::initialize( ShaderModuleSettings settings ) -> utils::Result<
                 settings.spirv_file.string( )
             );
         }
+    }
+    auto const& code = settings.spirv_code.empty( ) ? file_code : settings.spirv_code;
 
-        auto const create_info = vk::ShaderModuleCreateInfo{ }.setCode( code );
-        VK_CHECK( shader_module, device_.get( ).createShaderModuleUnique( create_info ) );
+    auto const create_info = vk::ShaderModuleCreateInfo{ }.setCode( code );
+    VK_CHECK( auto shader_module, device_.get( ).createShaderModuleUnique( create_info ) );
+    if ( settings.spirv_code.empty( ) )
+    {
         spdlog::debug( "vk::createShaderModuleUnique() for '{}'", settings.spirv_file.string( ) );
+    }
+    else
+    {
+        spdlog::debug( "vk::createShaderModuleUnique() for {} embedded words", code.size( ) );
     }
 
     settings_      = std::move( settings );
