@@ -112,9 +112,6 @@ then run on macOS 27.2 with an Apple M1 on 25 Nov 2026:
 
 ### API and design
 
-- **Frame lifecycle is easy to get wrong.** `VulkanCommandAndSync::increment_frame()` must be
-  called by hand after every frame (the `objs` app forgot it before the review). Advance it
-  automatically in `present_frame`/`end_frame`, or make a frame an RAII object that does it.
 - **Boilerplate repeated across the apps:**
   - The uniform-descriptor write block is copy-pasted ~7 times. A library helper such as
     `write_buffer_descriptors( sets, binding, VulkanBuffer )` would replace them.

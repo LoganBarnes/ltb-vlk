@@ -17,6 +17,37 @@
 namespace ltb::vlk::objs
 {
 
+RenderPassScope::RenderPassScope( vk::CommandBuffer const command_buffer )
+    : command_buffer_( command_buffer )
+{
+}
+
+RenderPassScope::RenderPassScope( RenderPassScope&& other ) noexcept
+    : command_buffer_( std::exchange( other.command_buffer_, nullptr ) )
+{
+}
+
+auto RenderPassScope::operator=( RenderPassScope&& other ) noexcept -> RenderPassScope&
+{
+    if ( this != &other )
+    {
+        if ( command_buffer_ )
+        {
+            command_buffer_.endRenderPass( );
+        }
+        command_buffer_ = std::exchange( other.command_buffer_, nullptr );
+    }
+    return *this;
+}
+
+RenderPassScope::~RenderPassScope( )
+{
+    if ( command_buffer_ )
+    {
+        command_buffer_.endRenderPass( );
+    }
+}
+
 VulkanPresentation::VulkanPresentation( RenderPass render_pass, Targets targets )
     : render_pass_( std::move( render_pass ) )
     , targets_( std::move( targets ) )
@@ -89,7 +120,7 @@ auto VulkanPresentation::rebuild( VulkanGpu const& gpu, VulkanPresentationRebuil
 }
 
 auto VulkanPresentation::begin_render_pass( BeginRenderPassSettings const& settings )
-    -> utils::Result< void >
+    -> utils::Result< RenderPassScope >
 {
     LTB_CHECK_VALID(
         settings.image_index < targets_.framebuffers.size( ),
@@ -149,7 +180,7 @@ auto VulkanPresentation::begin_render_pass( BeginRenderPassSettings const& setti
     constexpr auto first_scissor_index = 0UL;
     settings.command_buffer.setScissor( first_scissor_index, scissors );
 
-    return utils::success( );
+    return RenderPassScope{ settings.command_buffer };
 }
 
 auto VulkanPresentation::swapchain( ) const -> Swapchain const&

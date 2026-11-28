@@ -599,45 +599,37 @@ auto Particles2App::create_display_pipeline(
     );
 }
 
+auto Particles2App::take_compute_semaphore( vk::PipelineStageFlags const stage )
+    -> std::vector< vlk::objs::SemaphoreAndStage >
+{
+    auto wait_until_signaled = std::vector< vlk::objs::SemaphoreAndStage >{ };
+    if ( compute_semaphore_.has_value( ) )
+    {
+        wait_until_signaled.push_back(
+            { .semaphore = compute_semaphore_.value( ), .stage = stage }
+        );
+        compute_semaphore_ = std::nullopt;
+    }
+    return wait_until_signaled;
+}
+
 auto Particles2App::compute( ) -> utils::Result< void >
 {
     LTB_CHECK(
-        auto const maybe_frame,
-        compute_cmd_and_sync_.start_frame( vlk::objs::ResetCommandBuffer::No )
+        auto const compute_finished,
+        compute_cmd_and_sync_.submit_frame(
+            {
+                .submit_queue = graphics_and_compute_queue_,
+                // See `record_all_compute_commands()`. Only the uniforms change per frame.
+                .commands = vlk::objs::FrameCommands::RecordedOnce,
+                // Chain onto the previous compute pass if no render has waited for it yet.
+                .wait_until_signaled
+                = this->take_compute_semaphore( vk::PipelineStageFlagBits::eComputeShader ),
+            },
+            std::bind_front( &Particles2App::update_compute_uniforms, this )
+        )
     );
-
-    if ( maybe_frame.has_value( ) )
-    {
-        auto const& frame = maybe_frame.value( );
-
-        LTB_CHECK( this->update_compute_uniforms( frame ) );
-
-        // Commands are pre-recorded.
-
-        auto wait_until_signaled = std::vector< vlk::objs::SemaphoreAndStage >{ };
-
-        if ( compute_semaphore_.has_value( ) )
-        {
-            wait_until_signaled.push_back( {
-                .semaphore = compute_semaphore_.value( ),
-                .stage     = vk::PipelineStageFlagBits::eComputeShader,
-            } );
-            compute_semaphore_ = std::nullopt;
-        }
-
-        auto const& compute_finished_semaphore
-            = compute_cmd_and_sync_.get_frame_objects( ).frame_semaphore;
-
-        LTB_CHECK( compute_cmd_and_sync_.end_frame(
-            frame,
-            std::move( wait_until_signaled ),
-            { compute_finished_semaphore },
-            graphics_and_compute_queue_
-        ) );
-
-        compute_semaphore_ = compute_finished_semaphore;
-        compute_cmd_and_sync_.increment_frame( );
-    }
+    compute_semaphore_ = compute_finished;
 
     return utils::success( );
 }
@@ -698,63 +690,24 @@ auto Particles2App::record_compute_commands( vlk::objs::FrameInfo const& frame )
 auto Particles2App::render( ) -> utils::Result< void >
 {
     LTB_CHECK(
-        auto const maybe_frame,
-        graphics_cmd_and_sync_.start_frame( presentation_.swapchain( ) )
+        auto const swapchain_status,
+        graphics_cmd_and_sync_.render_frame(
+            presentation_.swapchain( ),
+            {
+                .submit_queue  = graphics_and_compute_queue_,
+                .present_queue = present_queue_,
+                // The particles being drawn have to be computed first.
+                .wait_until_signaled
+                = this->take_compute_semaphore( vk::PipelineStageFlagBits::eVertexInput ),
+            },
+            std::bind_front( &Particles2App::record_render_commands, this )
+        )
     );
 
-    if ( maybe_frame.has_value( ) )
+    if ( vlk::objs::SwapchainStatus::NeedsRebuild == swapchain_status )
     {
-        auto const frame = maybe_frame.value( );
-
-        LTB_CHECK( this->update_camera_uniforms( frame ) );
-        LTB_CHECK( this->record_render_commands( frame ) );
-
-        auto wait_until_signaled = std::vector< vlk::objs::SemaphoreAndStage >{ };
-
-        if ( compute_semaphore_ )
-        {
-            wait_until_signaled.push_back( {
-                .semaphore = compute_semaphore_.value( ),
-                .stage     = vk::PipelineStageFlagBits::eVertexInput,
-            } );
-            compute_semaphore_ = std::nullopt;
-        }
-        wait_until_signaled.push_back( {
-            .semaphore = frame.image_semaphore,
-            .stage     = vk::PipelineStageFlagBits::eColorAttachmentOutput,
-        } );
-
-        LTB_CHECK(
-            auto const& render_finished_semaphore,
-            graphics_cmd_and_sync_.get_present_semaphore( frame )
-        );
-
-        LTB_CHECK( graphics_cmd_and_sync_.end_frame(
-            frame,
-            std::move( wait_until_signaled ),
-            { render_finished_semaphore },
-            graphics_and_compute_queue_
-        ) );
-
-        LTB_CHECK(
-            auto const swapchain_status,
-            graphics_cmd_and_sync_
-                .present_frame( frame, presentation_.swapchain( ), present_queue_ )
-        );
-
-        graphics_cmd_and_sync_.increment_frame( );
-
-        if ( vlk::objs::SwapchainStatus::NeedsRebuild == swapchain_status )
-        {
-            return this->rebuild_presentation( vlk::objs::Rebuild::Always );
-        }
-    }
-    else
-    {
-        // The swapchain is out of date.
         return this->rebuild_presentation( vlk::objs::Rebuild::Always );
     }
-
     return utils::success( );
 }
 
@@ -783,19 +736,24 @@ auto Particles2App::update_camera_uniforms( vlk::objs::FrameInfo const& frame )
 auto Particles2App::record_render_commands( vlk::objs::FrameInfo const& frame )
     -> utils::Result< void >
 {
-    VK_CHECK( frame.command_buffer.begin( vk::CommandBufferBeginInfo{ } ) );
+    LTB_CHECK( this->update_camera_uniforms( frame ) );
 
-    LTB_CHECK( presentation_.begin_render_pass( {
-        .command_buffer    = frame.command_buffer,
-        .image_index       = frame.image_index,
-        .color_clear_value = { 0.35F, 0.35F, 0.35F, 1.0F },
-    } ) );
+    // The render pass ends when `render_pass` goes out of scope.
+    LTB_CHECK(
+        auto const render_pass,
+        presentation_.begin_render_pass( {
+            .command_buffer    = frame.command_buffer,
+            .image_index       = frame.image_index,
+            .color_clear_value = { 0.35F, 0.35F, 0.35F, 1.0F },
+        } )
+    );
 
     graphics_.bind( frame.command_buffer );
 
     LTB_CHECK( graphics_.bind_descriptor_sets( frame ) );
 
-    // `increment_frame()` has already run, so the newest compute output is the previous frame.
+    // The compute pass has already moved on to its next frame slot, so the newest compute
+    // output is in the previous one.
     auto const compute_frame_index = compute_cmd_and_sync_.previous_frame( );
     LTB_CHECK_VALID( compute_frame_index < gpu_particles_.layout( ).ranges.size( ) );
     auto const& vbo_offset = gpu_particles_.layout( ).ranges[ compute_frame_index ].offset;
@@ -811,10 +769,6 @@ auto Particles2App::record_render_commands( vlk::objs::FrameInfo const& frame )
     frame.command_buffer.draw( particle_count, instance_count, first_vertex, first_instance );
 
     imgui_.render( frame.command_buffer );
-
-    frame.command_buffer.endRenderPass( );
-
-    VK_CHECK( frame.command_buffer.end( ) );
 
     return utils::success( );
 }
