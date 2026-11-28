@@ -97,9 +97,6 @@ cmake --build build-no-gui && ctest --test-dir build-no-gui
   `FailVulkanCall` link trick has never been tried with MSVC. There is no Windows CI job.
 - **Linux**, for the frame changes: `render_frame`, `submit_frame` and the recovery path
   were only run on macOS. CI will show whether they pass on lavapipe.
-- **A real window resize** after the `rebuild` settings change. Resizing worked before it
-  (checked by the owner on 28 Nov 2026), and `NeedsRebuild` is now tested by injecting
-  out-of-date results. Dragging a window edge in `particles2-app` would check the change.
 - **A suboptimal acquire.** `render_frame` keeps rendering and relies on the present also
   reporting suboptimal to ask for a rebuild. If only the acquire reports it, no rebuild is
   requested.
