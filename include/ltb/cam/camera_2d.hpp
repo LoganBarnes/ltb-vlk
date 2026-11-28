@@ -6,6 +6,7 @@
 // project
 #include "ltb/cam/camera_render_params.hpp"
 #include "ltb/geom/range.hpp"
+#include "ltb/gui/requires_gui.hpp"
 #include "ltb/utils/types.hpp"
 
 namespace ltb::cam

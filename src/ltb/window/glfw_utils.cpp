@@ -3,6 +3,9 @@
 // ///////////////////////////////////////////////////////////////////////////////////////
 #include "ltb/window/glfw_utils.hpp"
 
+// project
+#include "ltb/vlk/check.hpp"
+
 // external
 #include <spdlog/spdlog.h>
 
@@ -165,6 +168,32 @@ auto set_callbacks( GLFWwindow* const window ) -> utils::Result< std::unique_ptr
     utils::ignore( ::glfwSetFramebufferSizeCallback( window, glfw_framebuffer_size_callback ) );
 
     return callback_data;
+}
+
+auto get_vulkan_instance_extensions( ) -> utils::Result< std::vector< char const* > >
+{
+    auto               count      = uint32_t{ 0 };
+    auto const** const extensions = ::glfwGetRequiredInstanceExtensions( &count );
+    if ( nullptr == extensions )
+    {
+        return LTB_MAKE_UNEXPECTED_ERROR(
+            "::glfwGetRequiredInstanceExtensions() failed: GLFW isn't initialized or Vulkan "
+            "surfaces aren't supported"
+        );
+    }
+    return std::vector< char const* >{ extensions, extensions + count };
+}
+
+auto create_vulkan_surface( GLFWwindow* const window, vk::Instance const& instance )
+    -> utils::Result< vk::SurfaceKHR >
+{
+    LTB_CHECK_VALID( nullptr != window );
+
+    auto* surface = VkSurfaceKHR{ };
+    VK_CHECK( vk::Result{ ::glfwCreateWindowSurface( instance, window, nullptr, &surface ) } );
+    spdlog::debug( "::glfwCreateWindowSurface()" );
+
+    return vk::SurfaceKHR{ surface };
 }
 
 } // namespace ltb::window

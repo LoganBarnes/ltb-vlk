@@ -6,7 +6,9 @@
 namespace ltb::window
 {
 
+class ExternalGlfwWindow;
 class GlfwContext;
 class GlfwWindow;
+class Window;
 
 } // namespace ltb::window

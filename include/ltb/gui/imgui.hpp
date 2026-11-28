@@ -3,6 +3,9 @@
 // ///////////////////////////////////////////////////////////////////////////////////////
 #pragma once
 
+// project
+#include "ltb/gui/requires_gui.hpp"
+
 // Need to define this before <imgui.h> we can use `glm::vec` with `ImGui`.
 #include <glm/glm.hpp>
 

@@ -71,17 +71,4 @@ auto GlfwContext::wait_for_events( ) const -> void
     ::glfwWaitEvents( );
 }
 
-auto GlfwContext::get_vulkan_instance_extensions( ) const -> std::vector< char const* >
-{
-    if ( !is_initialized( ) )
-    {
-        spdlog::warn( "GlfwContext::get_vulkan_instance_extensions(): not initialized" );
-        return { };
-    }
-
-    auto               count      = uint32_t{ 0 };
-    auto const** const extensions = ::glfwGetRequiredInstanceExtensions( &count );
-    return { extensions, extensions + count };
-}
-
 } // namespace ltb::window

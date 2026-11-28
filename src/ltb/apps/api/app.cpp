@@ -242,7 +242,7 @@ auto ApiApp::initialize_vulkan( ) -> utils::Result< ApiApp* >
     LTB_CHECK_VALID( glfw_context_.is_initialized( ) );
     LTB_CHECK_VALID( glfw_window_.is_initialized( ) );
 
-    LTB_CHECK( gpu_.instance.initialize( { }, &glfw_context_ ) );
+    LTB_CHECK( gpu_.instance.initialize( { }, &glfw_window_ ) );
     LTB_CHECK( gpu_.surface.initialize( ) );
     LTB_CHECK( gpu_.physical_device.initialize( { }, &gpu_.surface ) );
     LTB_CHECK( gpu_.device.initialize( ) );

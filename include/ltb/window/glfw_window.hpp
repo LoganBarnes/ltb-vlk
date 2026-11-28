@@ -6,12 +6,13 @@
 // project
 #include "ltb/window/fwd.hpp"
 #include "ltb/window/glfw_utils.hpp"
+#include "ltb/window/window.hpp"
 
 namespace ltb::window
 {
 
 /// \brief An operating system window created with the GLFW framework.
-class GlfwWindow
+class GlfwWindow : public Window
 {
 public:
     /// \brief Creates a window with the specified settings.
@@ -22,7 +23,7 @@ public:
 
     /// \brief Returns true if the window was initialized successfully.
     [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    auto is_initialized( ) const -> bool override;
 
     /// \brief Returns true if the window requested to close.
     [[nodiscard( "Const getter" )]]
@@ -37,7 +38,15 @@ public:
 
     /// \brief Returns the current size of the framebuffer.
     [[nodiscard( "Const getter" )]]
-    auto framebuffer_size( ) const -> glm::ivec2;
+    auto framebuffer_size( ) const -> glm::ivec2 override;
+
+    [[nodiscard( "Const getter" )]]
+    auto vulkan_instance_extensions( ) const
+        -> utils::Result< std::vector< char const* > > override;
+
+    [[nodiscard( "The caller owns the surface" )]]
+    auto create_vulkan_surface( vk::Instance const& instance ) const
+        -> utils::Result< vk::SurfaceKHR > override;
 
     /// \brief The raw GLFW window handle. This will be null if
     ///        the window was not initialized successfully.

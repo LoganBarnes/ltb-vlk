@@ -6,7 +6,7 @@
 // project
 #include "ltb/vlk/check.hpp"
 #include "ltb/vlk/version.hpp"
-#include "ltb/window/glfw_context.hpp"
+#include "ltb/window/window.hpp"
 
 // external
 #include <spdlog/spdlog.h>
@@ -88,7 +88,7 @@ Instance::Instance( )
 {
 }
 
-auto Instance::initialize( InstanceSettings settings, window::GlfwContext const* const glfw )
+auto Instance::initialize( InstanceSettings settings, window::Window const* const window )
     -> utils::Result< void >
 {
     if ( this->is_initialized( ) )
@@ -96,9 +96,9 @@ auto Instance::initialize( InstanceSettings settings, window::GlfwContext const*
         return utils::success( );
     }
 
-    if ( nullptr != glfw )
+    if ( nullptr != window )
     {
-        LTB_CHECK_VALID( glfw->is_initialized( ) );
+        LTB_CHECK_VALID( window->is_initialized( ) );
     }
 
     auto const app_info = vk::ApplicationInfo( )
@@ -109,13 +109,10 @@ auto Instance::initialize( InstanceSettings settings, window::GlfwContext const*
                               .setApiVersion( VLK_API_VERSION_1_4 );
 
     auto extensions = settings.extensions;
-    if ( nullptr != glfw )
+    if ( nullptr != window )
     {
-        std::ranges::copy_if(
-            glfw->get_vulkan_instance_extensions( ),
-            std::back_inserter( extensions ),
-            NotIn{ extensions }
-        );
+        LTB_CHECK( auto const required, window->vulkan_instance_extensions( ) );
+        std::ranges::copy_if( required, std::back_inserter( extensions ), NotIn{ extensions } );
     }
 
     auto create_info = vk::InstanceCreateInfo( )

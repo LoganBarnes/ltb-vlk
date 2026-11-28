@@ -95,6 +95,17 @@ auto GlfwWindow::framebuffer_size( ) const -> glm::ivec2
     return size;
 }
 
+auto GlfwWindow::vulkan_instance_extensions( ) const -> utils::Result< std::vector< char const* > >
+{
+    return get_vulkan_instance_extensions( );
+}
+
+auto GlfwWindow::create_vulkan_surface( vk::Instance const& instance ) const
+    -> utils::Result< vk::SurfaceKHR >
+{
+    return window::create_vulkan_surface( window_.get( ), instance );
+}
+
 auto GlfwWindow::get( ) const -> GLFWwindow*
 {
     return window_.get( );

@@ -15,6 +15,7 @@
 
 // standard
 #include <memory>
+#include <vector>
 
 namespace ltb::window
 {
@@ -58,5 +59,13 @@ struct CallbackData
 
 /// \brief Registers the GLFW callbacks so they set the relevant CallbackData fields.
 auto set_callbacks( GLFWwindow* window ) -> utils::Result< std::unique_ptr< CallbackData > >;
+
+/// \brief The vk::Instance extensions GLFW needs to create surfaces for its windows.
+///        Fails if GLFW isn't initialized or can't create Vulkan surfaces.
+auto get_vulkan_instance_extensions( ) -> utils::Result< std::vector< char const* > >;
+
+/// \brief Creates a surface that presents to `window`. The caller owns the surface.
+auto create_vulkan_surface( GLFWwindow* window, vk::Instance const& instance )
+    -> utils::Result< vk::SurfaceKHR >;
 
 } // namespace ltb::window

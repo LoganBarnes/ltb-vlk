@@ -4,8 +4,10 @@
 #include "ltb/vlk/surface.hpp"
 
 // project
+#include "ltb/utils/types.hpp"
 #include "ltb/vlk/check.hpp"
 #include "ltb/vlk/instance.hpp"
+#include "ltb/window/window.hpp"
 
 // external
 #include <spdlog/spdlog.h>
@@ -13,8 +15,8 @@
 namespace ltb::vlk
 {
 
-Surface::Surface( window::GlfwWindow& glfw_window, Instance& instance )
-    : glfw_window_( glfw_window )
+Surface::Surface( window::Window const& window, Instance& instance )
+    : window_( window )
     , instance_( instance )
 {
 }
@@ -25,18 +27,12 @@ auto Surface::initialize( ) -> utils::Result< void >
     {
         return utils::success( );
     }
-    LTB_CHECK_VALID( glfw_window_.is_initialized( ) );
+    LTB_CHECK_VALID( window_.is_initialized( ) );
     LTB_CHECK_VALID( instance_.is_initialized( ) );
 
-    auto* surface = VkSurfaceKHR{ };
-    VK_CHECK(
-        vk::Result{
-            ::glfwCreateWindowSurface( instance_.get( ), glfw_window_.get( ), nullptr, &surface )
-        }
-    );
+    LTB_CHECK( auto const surface, window_.create_vulkan_surface( instance_.get( ) ) );
 
     surface_ = vk::UniqueSurfaceKHR{ surface, instance_.get( ) };
-    spdlog::debug( "::glfwCreateWindowSurface()" );
 
     return utils::success( );
 }
@@ -58,13 +54,12 @@ auto Surface::get( ) -> vk::SurfaceKHR&
 
 auto Surface::framebuffer_size( ) const -> vk::Extent2D
 {
-    auto width  = 0;
-    auto height = 0;
-    ::glfwGetFramebufferSize( glfw_window_.get( ), &width, &height );
+    // A minimized window can report a size of zero, but never a negative one.
+    auto const size = glm::max( window_.framebuffer_size( ), glm::ivec2{ 0, 0 } );
 
     return {
-        static_cast< uint32 >( width ),
-        static_cast< uint32 >( height ),
+        static_cast< uint32 >( size.x ),
+        static_cast< uint32 >( size.y ),
     };
 }
 

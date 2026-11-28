@@ -7,7 +7,7 @@
 #include "ltb/utils/result.hpp"
 #include "ltb/vlk/fwd.hpp"
 #include "ltb/vlk/vulkan.hpp"
-#include "ltb/window/glfw_window.hpp"
+#include "ltb/window/fwd.hpp"
 
 namespace ltb::vlk
 {
@@ -15,7 +15,8 @@ namespace ltb::vlk
 class Surface
 {
 public:
-    Surface( window::GlfwWindow& glfw_window, Instance& instance );
+    /// \brief A surface that presents to `window`, which has to outlive the surface.
+    Surface( window::Window const& window, Instance& instance );
 
     auto initialize( ) -> utils::Result< void >;
 
@@ -30,8 +31,8 @@ public:
     auto framebuffer_size( ) const -> vk::Extent2D;
 
 private:
-    window::GlfwWindow& glfw_window_;
-    Instance&           instance_;
+    window::Window const& window_;
+    Instance&             instance_;
 
     vk::UniqueSurfaceKHR surface_ = { };
 };

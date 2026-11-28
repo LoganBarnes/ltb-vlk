@@ -6,22 +6,23 @@
 // project
 #include "ltb/vlk/check.hpp"
 #include "ltb/vlk/graphics_pipeline.hpp"
-#include "ltb/window/glfw_context.hpp"
-#include "ltb/window/glfw_window.hpp"
+#include "ltb/window/window.hpp"
 
 // external
 #include <spdlog/spdlog.h>
+
+// standard
+#include <string_view>
 
 namespace ltb::vlk::objs
 {
 
 VulkanGpu::VulkanGpu( ) = default;
 
-VulkanGpu::VulkanGpu( window::GlfwContext& glfw_context, window::GlfwWindow& glfw_window )
-    : glfw_context_( &glfw_context )
-    , glfw_window_( &glfw_window )
+VulkanGpu::VulkanGpu( window::Window const& window )
+    : window_( &window )
 {
-    surface_.emplace( glfw_window, instance_ );
+    surface_.emplace( window, instance_ );
 }
 
 auto VulkanGpu::initialize( VulkanGpuSettings settings ) -> utils::Result< void >
@@ -33,10 +34,9 @@ auto VulkanGpu::initialize( VulkanGpuSettings settings ) -> utils::Result< void 
 
     if ( this->has_surface( ) )
     {
-        LTB_CHECK_VALID( glfw_context_->is_initialized( ) );
-        LTB_CHECK_VALID( glfw_window_->is_initialized( ) );
+        LTB_CHECK_VALID( window_->is_initialized( ) );
 
-        LTB_CHECK( instance_.initialize( std::move( settings.instance ), glfw_context_ ) );
+        LTB_CHECK( instance_.initialize( std::move( settings.instance ), window_ ) );
         LTB_CHECK( surface_->initialize( ) );
         LTB_CHECK(
             physical_device_.initialize( std::move( settings.device ), &surface_.value( ) )

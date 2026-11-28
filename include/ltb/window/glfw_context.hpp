@@ -29,10 +29,6 @@ public:
     /// \brief Blocks until input events are received.
     auto wait_for_events( ) const -> void;
 
-    /// \brief Returns a list of required vk::Instance extensions.
-    [[nodiscard( "Const getter" )]]
-    auto get_vulkan_instance_extensions( ) const -> std::vector< char const* >;
-
 private:
     /// \brief RAII object to handle a GLFW context.
     GlfwHandle glfw_ = nullptr;

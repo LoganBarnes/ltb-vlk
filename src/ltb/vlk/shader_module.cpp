@@ -28,21 +28,34 @@ auto ShaderModule::initialize( ShaderModuleSettings settings ) -> utils::Result<
     }
     LTB_CHECK_VALID( device_.is_initialized( ) );
 
-    LTB_CHECK( auto const code, utils::get_binary_file_contents< uint32 >( settings.spirv_file ) );
-
-    if ( auto const file_size = std::filesystem::file_size( settings.spirv_file );
-         0U != ( file_size % sizeof( uint32 ) ) )
+    // Embedded code is used as is. Otherwise the code is read from the file.
+    auto file_code = std::vector< uint32 >{ };
+    if ( settings.spirv_code.empty( ) )
     {
-        return LTB_MAKE_UNEXPECTED_ERROR(
-            "Invalid SPIR-V file size ({} bytes) for '{}'",
-            file_size,
-            settings.spirv_file.string( )
-        );
+        LTB_CHECK( file_code, utils::get_binary_file_contents< uint32 >( settings.spirv_file ) );
+
+        if ( auto const file_size = std::filesystem::file_size( settings.spirv_file );
+             0U != ( file_size % sizeof( uint32 ) ) )
+        {
+            return LTB_MAKE_UNEXPECTED_ERROR(
+                "Invalid SPIR-V file size ({} bytes) for '{}'",
+                file_size,
+                settings.spirv_file.string( )
+            );
+        }
     }
+    auto const& code = settings.spirv_code.empty( ) ? file_code : settings.spirv_code;
 
     auto const create_info = vk::ShaderModuleCreateInfo{ }.setCode( code );
     VK_CHECK( auto shader_module, device_.get( ).createShaderModuleUnique( create_info ) );
-    spdlog::debug( "vk::createShaderModuleUnique() for '{}'", settings.spirv_file.string( ) );
+    if ( settings.spirv_code.empty( ) )
+    {
+        spdlog::debug( "vk::createShaderModuleUnique() for '{}'", settings.spirv_file.string( ) );
+    }
+    else
+    {
+        spdlog::debug( "vk::createShaderModuleUnique() for {} embedded words", code.size( ) );
+    }
 
     settings_      = std::move( settings );
     shader_module_ = std::move( shader_module );

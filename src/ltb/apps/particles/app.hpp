@@ -14,6 +14,7 @@
 #include "ltb/vlk/objs/vulkan_compute_pipeline.hpp"
 #include "ltb/vlk/objs/vulkan_gpu.hpp"
 #include "ltb/vlk/objs/vulkan_graphics_pipeline.hpp"
+#include "ltb/window/glfw_window.hpp"
 
 // standard
 #include <optional>
@@ -56,7 +57,7 @@ private:
     window::GlfwContext& glfw_context_;
     window::GlfwWindow&  glfw_window_;
 
-    vlk::objs::VulkanGpu gpu_                        = { glfw_context_, glfw_window_ };
+    vlk::objs::VulkanGpu gpu_                        = { glfw_window_ };
     vk::Queue            graphics_and_compute_queue_ = nullptr;
     vk::Queue            present_queue_              = nullptr;
 

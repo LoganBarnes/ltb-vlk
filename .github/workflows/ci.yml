@@ -108,6 +108,22 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      # The configuration a host project with its own window, ImGui and shaders uses.
+      - name: Configure without the GUI or examples
+        run: >
+          cmake -S . -B build-no-gui -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DLTB_VLK_USE_STRICT_FLAGS=ON
+          -DLTB_VLK_BUILD_GUI=OFF
+          -DLTB_VLK_BUILD_EXAMPLES=OFF
+          -DLTB_VLK_BUILD_TESTS=ON
+
+      - name: Build without the GUI or examples
+        run: cmake --build build-no-gui
+
+      - name: Test without the GUI or examples
+        run: ctest --test-dir build-no-gui --output-on-failure
+
   macos:
     name: macos-apple-clang
     # Apple Silicon. Its virtual GPU runs Metal, so MoltenVK can run the GPU tests.
@@ -181,3 +197,20 @@ jobs:
             done < build/Testing/Temporary/LastTestsFailed.log
             exit 1
           fi
+
+      # The configuration a host project with its own window, ImGui and shaders uses.
+      - name: Configure without the GUI or examples
+        run: >
+          cmake -S . -B build-no-gui -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+          -DLTB_VLK_USE_STRICT_FLAGS=ON
+          -DLTB_VLK_BUILD_GUI=OFF
+          -DLTB_VLK_BUILD_EXAMPLES=OFF
+          -DLTB_VLK_BUILD_TESTS=ON
+
+      - name: Build without the GUI or examples
+        run: cmake --build build-no-gui
+
+      - name: Test without the GUI or examples
+        run: ctest --test-dir build-no-gui --output-on-failure
