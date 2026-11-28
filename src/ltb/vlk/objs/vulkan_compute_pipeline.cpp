@@ -31,7 +31,11 @@ VulkanComputePipeline::VulkanComputePipeline(
 auto VulkanComputePipeline::create( VulkanGpu const& gpu, VulkanComputePipelineSettings settings )
     -> utils::Result< VulkanComputePipeline >
 {
-    LTB_CHECK_VALID( settings.descriptor_set_count > 0U );
+    LTB_CHECK_VALID(
+        settings.descriptor_set_count > 0U,
+        "VulkanComputePipelineSettings::descriptor_set_count has to be at least 1 (usually "
+        "the number of frames in flight)"
+    );
 
     auto const& device = gpu.device( );
 

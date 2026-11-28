@@ -44,8 +44,11 @@ auto Swapchain::create(
 {
     auto const& physical_device = device.physical_device( );
 
-    LTB_CHECK_VALID( 0U != settings.extent.width );
-    LTB_CHECK_VALID( 0U != settings.extent.height );
+    LTB_CHECK_VALID(
+        ( 0U != settings.extent.width ) && ( 0U != settings.extent.height ),
+        "a swapchain can't be 0 pixels wide or high. A minimized window has no size, so wait "
+        "until it is restored"
+    );
 
     VK_CHECK(
         auto const surface_formats,
@@ -100,7 +103,10 @@ auto Swapchain::create(
     spdlog::info( "Min Image Count: {}", min_image_count );
 
     auto const queue_families = physical_device.queue_families( );
-    LTB_CHECK_VALID( queue_families.contains( vlk::QueueType::Surface ) );
+    LTB_CHECK_VALID(
+        queue_families.contains( vlk::QueueType::Surface ),
+        "the device can't present. Create the GPU with a window (VulkanGpu::create( window ))"
+    );
 
     auto image_sharing_mode = vk::SharingMode::eExclusive;
     if ( physical_device.unique_queue_families( ).size( ) > 1U )

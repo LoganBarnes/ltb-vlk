@@ -48,8 +48,15 @@ auto VulkanGraphicsPipeline::create(
     VulkanGraphicsPipelineSettings settings
 ) -> utils::Result< VulkanGraphicsPipeline >
 {
-    LTB_CHECK_VALID( !settings.shader_modules.empty( ) );
-    LTB_CHECK_VALID( settings.descriptor_set_count > 0U );
+    LTB_CHECK_VALID(
+        !settings.shader_modules.empty( ),
+        "VulkanGraphicsPipelineSettings::shader_modules needs at least one shader"
+    );
+    LTB_CHECK_VALID(
+        settings.descriptor_set_count > 0U,
+        "VulkanGraphicsPipelineSettings::descriptor_set_count has to be at least 1 (usually "
+        "the number of frames in flight)"
+    );
 
     auto const& device = gpu.device( );
 

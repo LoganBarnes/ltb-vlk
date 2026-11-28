@@ -62,7 +62,12 @@ TEST( VulkanGpuWindowTest, WindowExtensionErrorIsReported )
 
 TEST( VulkanGpuWindowTest, ExternalGlfwWindowCannotBeCreatedFromANullHandle )
 {
-    EXPECT_FALSE( window::ExternalGlfwWindow::create( nullptr ).has_value( ) );
+    auto const window = window::ExternalGlfwWindow::create( nullptr );
+    ASSERT_FALSE( window.has_value( ) );
+
+    // The error says what to do about it.
+    EXPECT_NE( window.error( ).error_message( ).find( "glfwCreateWindow" ), std::string::npos )
+        << window.error( ).error_message( );
 }
 
 } // namespace

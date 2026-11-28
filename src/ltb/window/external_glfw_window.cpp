@@ -16,7 +16,10 @@ ExternalGlfwWindow::ExternalGlfwWindow( GLFWwindow* const window )
 
 auto ExternalGlfwWindow::create( GLFWwindow* const window ) -> utils::Result< ExternalGlfwWindow >
 {
-    LTB_CHECK_VALID( nullptr != window );
+    LTB_CHECK_VALID(
+        nullptr != window,
+        "the GLFW window is null. Create it with glfwCreateWindow first"
+    );
     return ExternalGlfwWindow{ window };
 }
 

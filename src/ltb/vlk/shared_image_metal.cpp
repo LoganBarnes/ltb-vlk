@@ -60,9 +60,18 @@ using IOSurfacePtr = std::unique_ptr< std::remove_pointer_t< IOSurfaceRef >, CFR
 
 auto check_settings( SharedImageSettings const& settings ) -> utils::Result< void >
 {
-    LTB_CHECK_VALID( ( settings.extent.width > 0U ) && ( settings.extent.height > 0U ) );
-    LTB_CHECK_VALID( vk::Format::eUndefined != settings.format );
-    LTB_CHECK_VALID( static_cast< bool >( settings.usage ) );
+    LTB_CHECK_VALID(
+        ( settings.extent.width > 0U ) && ( settings.extent.height > 0U ),
+        "SharedImageSettings::extent can't be 0 pixels wide or high"
+    );
+    LTB_CHECK_VALID(
+        vk::Format::eUndefined != settings.format,
+        "SharedImageSettings::format has to be set"
+    );
+    LTB_CHECK_VALID(
+        static_cast< bool >( settings.usage ),
+        "SharedImageSettings::usage has to say how the image will be used"
+    );
     return utils::success( );
 }
 
@@ -180,7 +189,10 @@ auto SharedImage::import(
     ipc::NativeHandle      handle
 ) -> utils::Result< SharedImage >
 {
-    LTB_CHECK_VALID( handle.is_valid( ) );
+    LTB_CHECK_VALID(
+        handle.is_valid( ),
+        "the handle is empty. It has to be the one the exporter's export_handle() returned"
+    );
     LTB_CHECK( check_settings( info.settings ) );
 
     auto const surface = IOSurfacePtr{ ::IOSurfaceLookupFromMachPort( handle.get( ) ) };

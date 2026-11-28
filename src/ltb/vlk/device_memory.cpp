@@ -157,7 +157,7 @@ auto DeviceMemory::map( MemoryRange const& range ) -> utils::Result< uint8* >
 auto DeviceMemory::map( MemoryRange const& range, vk::MemoryMapFlags flags )
     -> utils::Result< uint8* >
 {
-    LTB_CHECK_VALID( !this->mapped_ );
+    LTB_CHECK_VALID( !this->mapped_, "the memory is already mapped. Call unmap() first" );
 
     VK_CHECK(
         auto* const data,

@@ -32,8 +32,12 @@ auto initialize_imgui_vulkan(
 ) -> utils::Result< ImguiVulkanHandle >
 {
     constexpr auto queue_type = vlk::QueueType::Graphics;
-    LTB_CHECK_VALID( gpu.physical_device( ).queue_families( ).contains( queue_type ) );
-    LTB_CHECK_VALID( gpu.device( ).queues( ).contains( queue_type ) );
+    LTB_CHECK_VALID(
+        gpu.physical_device( ).queue_families( ).contains( queue_type )
+            && gpu.device( ).queues( ).contains( queue_type ),
+        "ImGui draws with the graphics queue. Add vk::QueueFlagBits::eGraphics to "
+        "DeviceSettings::queue_flags"
+    );
 
     auto init_info = ::ImGui_ImplVulkan_InitInfo{ };
 

@@ -91,7 +91,11 @@ auto VulkanPresentation::rebuild( VulkanGpu const& gpu, VulkanPresentationRebuil
 auto VulkanPresentation::begin_render_pass( BeginRenderPassSettings const& settings )
     -> utils::Result< void >
 {
-    LTB_CHECK_VALID( settings.image_index < targets_.framebuffers.size( ) );
+    LTB_CHECK_VALID(
+        settings.image_index < targets_.framebuffers.size( ),
+        "BeginRenderPassSettings::image_index has to be the swapchain image index of the "
+        "current frame (FrameInfo::image_index)"
+    );
     auto& framebuffer = targets_.framebuffers[ settings.image_index ];
 
     auto clear_values = std::vector{
