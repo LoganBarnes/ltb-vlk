@@ -204,3 +204,46 @@ jobs:
 
       - name: Test without the GUI or examples
         run: .github/scripts/run-tests.sh build-no-gui
+
+      # How much of the library the tests cover. Only measured here, so code for other
+      # platforms shows as uncovered.
+      - name: Configure for coverage
+        run: >
+          cmake -S . -B build-coverage -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+          -DLTB_VLK_COVERAGE=ON
+          -DLTB_VLK_BUILD_TESTS=ON
+
+      - name: Build for coverage
+        run: cmake --build build-coverage
+
+      - name: Measure coverage
+        run: |
+          scripts/coverage.sh build-coverage
+          {
+            echo "## Test coverage (macOS)"
+            echo
+            echo '```'
+            # The column headings and the totals. The artifact has the per-file numbers.
+            sed -n '1,2p' build-coverage/coverage/summary.txt
+            grep '^TOTAL' build-coverage/coverage/summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            build-coverage/coverage/html
+            build-coverage/coverage/summary.txt
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: build-coverage/coverage/coverage.lcov
+          disable_search: true
+          # Coverage is a report, not a gate: an upload problem shouldn't fail the build.
+          fail_ci_if_error: false

@@ -32,6 +32,7 @@ cmake --build build
 | `LTB_VLK_BUILD_TESTS`      | `OFF`   | Build the GoogleTest suites in `tests`                        |
 | `LTB_VLK_USE_STRICT_FLAGS` | `OFF`   | Treat warnings as errors (only for this project's own targets) |
 | `LTB_VLK_BUILD_GUI`        | `ON`    | Build the ImGui integration (`ltb/gui`, `cam::Camera2d`). The examples need it |
+| `LTB_VLK_COVERAGE`         | `OFF`   | Instrument the library to measure test coverage (Clang only)  |
 
 Shaders in `res/shaders` are compiled to SPIR-V in `<build>/shaders` as part of the build.
 Without `LTB_VLK_BUILD_EXAMPLES` only the shaders the library loads itself are compiled.
@@ -84,6 +85,23 @@ Mesa's lavapipe driver (`mesa-vulkan-drivers`) provides a software one. Set
 CI (`.github/workflows/ci.yml`) builds everything with strict flags using GCC and Clang,
 then runs all tests on lavapipe with the validation layer enabled. A macOS job does the same
 with Apple Clang on an Apple Silicon runner, with MoltenVK from Homebrew.
+
+A GPU test fails if the Vulkan validation layer reports an error while it runs. Tests can
+also make a Vulkan call fail on a real device to check how the failure is handled (see
+`tests/gpu/ltb/vlk/fail_vulkan_call.hpp`).
+
+### Coverage
+
+With Clang or Apple Clang, a coverage build reports which library code the tests run:
+
+```bash
+cmake -S . -B build-coverage -DCMAKE_BUILD_TYPE=Debug -DLTB_VLK_COVERAGE=ON -DLTB_VLK_BUILD_TESTS=ON
+cmake --build build-coverage
+scripts/coverage.sh build-coverage   # Prints totals, writes build-coverage/coverage/html
+```
+
+Source files that no test uses are counted as 0%. The macOS CI job runs this, puts the totals
+in the run's summary, attaches the HTML report and uploads the results to Codecov.
 
 ## Examples
 

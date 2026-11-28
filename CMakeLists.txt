@@ -21,6 +21,11 @@ option(
   OFF
 )
 option(
+  LTB_VLK_COVERAGE
+  "Instrument the library to measure test coverage (Clang only). See scripts/coverage.sh"
+  OFF
+)
+option(
   LTB_VLK_BUILD_EXAMPLES
   "Build example applications"
   OFF
@@ -201,6 +206,24 @@ target_compile_options(
   # Hopefully temporary MSVC spdlog warning
   $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/wd4996>
 )
+
+if (LTB_VLK_COVERAGE)
+  if (NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "LTB_VLK_COVERAGE needs Clang or Apple Clang (it uses llvm-cov).")
+  endif ()
+  # Only the library is instrumented. Whatever links it needs the profiling runtime.
+  target_compile_options(
+    LtbVlk
+    PRIVATE
+    -fprofile-instr-generate
+    -fcoverage-mapping
+  )
+  target_link_options(
+    LtbVlk
+    PUBLIC
+    -fprofile-instr-generate
+  )
+endif ()
 
 # ##############################################################################
 # Development Settings
