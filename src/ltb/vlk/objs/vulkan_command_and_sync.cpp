@@ -104,6 +104,13 @@ auto VulkanCommandAndSync::create(
 auto VulkanCommandAndSync::start_frame( Swapchain const& swapchain, FrameCommands const commands )
     -> utils::Result< std::optional< FrameInfo > >
 {
+    // A frame was abandoned on this swapchain. It has to be rebuilt first.
+    if ( abandoned_swapchain_ == swapchain.get( ) )
+    {
+        return std::nullopt;
+    }
+    abandoned_swapchain_ = nullptr;
+
     LTB_CHECK( auto frame, this->start_frame( commands ) );
 
     constexpr auto max_possible_timeout      = std::numeric_limits< uint64 >::max( );
@@ -225,6 +232,40 @@ auto VulkanCommandAndSync::get_present_semaphore( FrameInfo const& frame )
     return image_semaphores_[ frame.image_index ].get( );
 }
 
+auto VulkanCommandAndSync::abandon_frame(
+    FrameInfo const&     frame,
+    Swapchain const&     swapchain,
+    vk::Queue const&     submit_queue,
+    ImageSemaphore const image_semaphore
+) -> void
+{
+    // The acquired image is never presented. Rebuilding the swapchain disposes of it.
+    abandoned_swapchain_ = swapchain.get( );
+
+    if ( ImageSemaphore::Used == image_semaphore )
+    {
+        return;
+    }
+
+    // Acquiring the image set the semaphore up to be signaled, and nothing waited for it.
+    // It can't be used to acquire again until something does, so submit a batch with no
+    // commands whose only job is to wait for it.
+    constexpr auto wait_stage  = vk::PipelineStageFlags{ vk::PipelineStageFlagBits::eAllCommands };
+    auto const     submit_info = vk::SubmitInfo{ }
+                                     .setWaitSemaphores( frame.image_semaphore )
+                                     .setWaitDstStageMask( wait_stage );
+
+    if ( auto const result = submit_queue.submit( submit_info, nullptr );
+         vk::Result::eSuccess != result )
+    {
+        // Nothing more can be done here. The next frame will report what is wrong.
+        spdlog::error(
+            "Could not reset the image semaphore of an abandoned frame: {}",
+            vk::to_string( result )
+        );
+    }
+}
+
 auto VulkanCommandAndSync::submit_for_present(
     FrameInfo const&           frame,
     RenderFrameSettings const& settings
@@ -284,10 +325,6 @@ auto VulkanCommandAndSync::present_frame(
     vk::Queue const& present_queue
 ) -> utils::Result< SwapchainStatus >
 {
-    LTB_CHECK_VALID(
-        present_queue,
-        "RenderFrameSettings::present_queue has to be set (the device's surface queue)"
-    );
     LTB_CHECK( auto const render_finished_semaphore, this->get_present_semaphore( frame ) );
 
     auto const present_info = vk::PresentInfoKHR{ }

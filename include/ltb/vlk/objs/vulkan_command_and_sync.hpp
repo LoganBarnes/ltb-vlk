@@ -126,13 +126,26 @@ public:
     /// (e.g. `VulkanPresentation::rebuild( gpu, { .rebuild = Rebuild::Always } )`) before
     /// the next frame. If the image couldn't be acquired, `record` isn't called.
     ///
-    /// An error from `record`, or from submitting, leaves an acquired image that was never
-    /// presented, so treat an error from this function as fatal.
+    /// Recovering from an error: if `record` (or a later step) fails, the error is
+    /// returned and the frame is abandoned. Its swapchain image was acquired but can't be
+    /// presented, so the swapchain has to be rebuilt before it is used again. Until it
+    /// is, calls with the same swapchain return `NeedsRebuild` without doing anything.
+    /// After the rebuild, frames run normally again, in the same frame slot.
     template < RecordsFrame Record >
     auto
     render_frame( Swapchain const& swapchain, RenderFrameSettings const& settings, Record&& record )
         -> utils::Result< SwapchainStatus >
     {
+        // Checked before an image is acquired, so a mistake here doesn't cost a rebuild.
+        LTB_CHECK_VALID(
+            settings.submit_queue,
+            "RenderFrameSettings::submit_queue has to be set (e.g. the device's graphics queue)"
+        );
+        LTB_CHECK_VALID(
+            settings.present_queue,
+            "RenderFrameSettings::present_queue has to be set (the device's surface queue)"
+        );
+
         LTB_CHECK( auto const maybe_frame, this->start_frame( swapchain, settings.commands ) );
         if ( !maybe_frame.has_value( ) )
         {
@@ -140,15 +153,29 @@ public:
         }
         auto const& frame = maybe_frame.value( );
 
-        LTB_CHECK( this->begin_commands( frame, settings.commands ) );
-        LTB_CHECK( std::invoke( std::forward< Record >( record ), frame ) );
-        LTB_CHECK( this->end_commands( frame, settings.commands ) );
+        // From here on the swapchain image is acquired, so a failure has to abandon the
+        // frame instead of only returning.
+        if ( auto recorded
+             = this->record_commands( frame, settings.commands, std::forward< Record >( record ) );
+             !recorded )
+        {
+            this->abandon_frame( frame, swapchain, settings.submit_queue, ImageSemaphore::Pending );
+            return std::unexpected( recorded.error( ) );
+        }
 
-        LTB_CHECK( this->submit_for_present( frame, settings ) );
-        LTB_CHECK(
-            auto const status,
-            this->present_frame( frame, swapchain, settings.present_queue )
-        );
+        if ( auto submitted = this->submit_for_present( frame, settings ); !submitted )
+        {
+            this->abandon_frame( frame, swapchain, settings.submit_queue, ImageSemaphore::Pending );
+            return std::unexpected( submitted.error( ) );
+        }
+
+        auto status = this->present_frame( frame, swapchain, settings.present_queue );
+        if ( !status )
+        {
+            // The submitted commands already waited for the image.
+            this->abandon_frame( frame, swapchain, settings.submit_queue, ImageSemaphore::Used );
+            return status;
+        }
         this->increment_frame( );
 
         return status;
@@ -167,9 +194,10 @@ public:
     {
         LTB_CHECK( auto const frame, this->start_frame( settings.commands ) );
 
-        LTB_CHECK( this->begin_commands( frame, settings.commands ) );
-        LTB_CHECK( std::invoke( std::forward< Record >( record ), frame ) );
-        LTB_CHECK( this->end_commands( frame, settings.commands ) );
+        // Nothing has been submitted yet, so after an error here the slot is used again.
+        LTB_CHECK(
+            this->record_commands( frame, settings.commands, std::forward< Record >( record ) )
+        );
 
         auto const finished = this->get_frame_objects( ).frame_semaphore;
         LTB_CHECK(
@@ -233,6 +261,34 @@ private:
     auto begin_commands( FrameInfo const& frame, FrameCommands commands ) -> utils::Result< void >;
     auto end_commands( FrameInfo const& frame, FrameCommands commands ) -> utils::Result< void >;
 
+    /// \brief Calls `record` between `begin_commands` and `end_commands`.
+    template < RecordsFrame Record >
+    auto record_commands( FrameInfo const& frame, FrameCommands const commands, Record&& record )
+        -> utils::Result< void >
+    {
+        LTB_CHECK( this->begin_commands( frame, commands ) );
+        LTB_CHECK( std::invoke( std::forward< Record >( record ), frame ) );
+        LTB_CHECK( this->end_commands( frame, commands ) );
+        return utils::success( );
+    }
+
+    /// \brief Whether a frame's image semaphore is still waiting to be waited for.
+    enum class ImageSemaphore
+    {
+        Pending,
+        Used,
+    };
+
+    /// \brief Makes a frame that failed after its swapchain image was acquired safe to
+    ///        leave behind: the frame slot can be used again, and `swapchain` is refused
+    ///        until it is rebuilt (which is what disposes of the acquired image).
+    auto abandon_frame(
+        FrameInfo const& frame,
+        Swapchain const& swapchain,
+        vk::Queue const& submit_queue,
+        ImageSemaphore   image_semaphore
+    ) -> void;
+
     /// \brief Submits the frame so it waits for its swapchain image (and anything in the
     ///        settings) and signals the semaphore `present_frame` waits for.
     auto submit_for_present( FrameInfo const& frame, RenderFrameSettings const& settings )
@@ -260,6 +316,9 @@ private:
 
     /// \brief The device everything here was created from (not owned).
     vk::Device device_;
+
+    /// \brief The swapchain a frame was abandoned on, until a different one is used.
+    vk::SwapchainKHR abandoned_swapchain_ = nullptr;
 
     // The command buffers are destroyed before their pool (member order).
     CommandPool                  command_pool_;
