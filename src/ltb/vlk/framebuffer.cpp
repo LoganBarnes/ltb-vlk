@@ -14,40 +14,33 @@
 namespace ltb::vlk
 {
 
-Framebuffer::Framebuffer( Device& device, RenderPass& render_pass )
-    : device_( device )
-    , render_pass_( render_pass )
+Framebuffer::Framebuffer( FramebufferSettings settings, vk::UniqueFramebuffer framebuffer )
+    : settings_( std::move( settings ) )
+    , framebuffer_( std::move( framebuffer ) )
 {
 }
 
-auto Framebuffer::initialize( FramebufferSettings settings ) -> utils::Result< void >
+auto Framebuffer::create(
+    Device const&       device,
+    RenderPass const&   render_pass,
+    FramebufferSettings settings
+) -> utils::Result< Framebuffer >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
-    LTB_CHECK_VALID( render_pass_.is_initialized( ) );
 
     auto const framebuffer_info = vk::FramebufferCreateInfo{ }
-                                      .setRenderPass( render_pass_.get( ) )
+                                      .setRenderPass( render_pass.get( ) )
                                       .setAttachments( settings.attachments )
                                       .setWidth( settings.extent.width )
                                       .setHeight( settings.extent.height )
                                       .setLayers( settings.layers );
 
-    VK_CHECK( auto framebuffer, device_.get( ).createFramebufferUnique( framebuffer_info ) );
+    VK_CHECK( auto framebuffer, device.get( ).createFramebufferUnique( framebuffer_info ) );
     spdlog::debug( "vk::createFramebufferUnique()" );
 
-    settings_    = std::move( settings );
-    framebuffer_ = std::move( framebuffer );
-
-    return utils::success( );
-}
-
-auto Framebuffer::is_initialized( ) const -> bool
-{
-    return nullptr != framebuffer_.get( );
+    return Framebuffer{
+        std::move( settings ),
+        std::move( framebuffer ),
+    };
 }
 
 auto Framebuffer::get( ) const -> vk::Framebuffer const&

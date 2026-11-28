@@ -66,7 +66,6 @@ struct InternalLoopState
 
 template < typename Object >
 concept IsUpdatable = requires( Object obj, UpdateLoopStatus const& status, glm::ivec2 size ) {
-    { obj.initialize( ) } -> std::same_as< utils::Result< UpdateLoopStatus > >;
     { obj.fixed_step_update( status ) } -> std::same_as< UpdateRequests >;
     { obj.frame_update( status ) } -> std::same_as< UpdateRequests >;
     { obj.on_resize( size ) } -> std::same_as< utils::Result< void > >;
@@ -147,15 +146,12 @@ auto single_loop_iteration( InternalLoopState& internal_state, UpdateLoopStatus&
     apply_requests( status, app.frame_update( status ) );
 }
 
-/// \brief Runs `app` until it requests an exit. The initial loop status comes from
-///        `app.initialize()`. `app.clean_up()` (if present) runs once the loop ends.
+/// \brief Runs `app` until it requests an exit, starting from `status`.
+///        `app.clean_up()` (if present) runs once the loop ends.
 template < typename App >
     requires IsUpdatable< App >
-auto run_update_loop( App& app ) -> utils::Result< void >
+auto run_update_loop( App& app, UpdateLoopStatus status = { } ) -> utils::Result< void >
 {
-    auto status = UpdateLoopStatus{ };
-    LTB_CHECK( status, app.initialize( ) );
-
     return run_then_clean_up( app, [ & ]( ) -> utils::Result< void > {
         auto internal_state = InternalLoopState{ status.update_time_step };
 

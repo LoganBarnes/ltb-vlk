@@ -14,17 +14,10 @@ namespace
 /// \brief Runs a single frame, then exits. Records what the loop did to it.
 struct RecordingApp
 {
-    UpdateLoopStatus initial_status = { };
-
     bool                  clean_up_called = false;
     utils::Result< void > clean_up_result = utils::success( );
 
     float64 time_scale_seen = 0.0;
-
-    auto initialize( ) -> utils::Result< UpdateLoopStatus >
-    {
-        return initial_status;
-    }
 
     auto fixed_step_update( UpdateLoopStatus const& status ) -> UpdateRequests
     {
@@ -52,12 +45,11 @@ struct RecordingApp
     }
 };
 
-TEST( UpdateLoopTests, UsesStatusFromInitializeAndCleansUp )
+TEST( UpdateLoopTests, StartsFromTheGivenStatusAndCleansUp )
 {
-    auto app                      = RecordingApp{ };
-    app.initial_status.time_scale = 0.25;
+    auto app = RecordingApp{ };
 
-    auto const result = run_update_loop( app );
+    auto const result = run_update_loop( app, UpdateLoopStatus{ .time_scale = 0.25 } );
 
     EXPECT_TRUE( result.has_value( ) );
     EXPECT_DOUBLE_EQ( app.time_scale_seen, 0.25 );

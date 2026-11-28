@@ -37,43 +37,64 @@ struct GetStage
 
 } // namespace
 
-VulkanCommandAndSync::VulkanCommandAndSync( VulkanGpu& gpu )
-    : gpu_( gpu )
+VulkanCommandAndSync::VulkanCommandAndSync(
+    vk::Device const             device,
+    CommandPool                  command_pool,
+    std::vector< CommandBuffer > command_buffers,
+    std::vector< Fence >         frame_fences,
+    std::vector< Semaphore >     frame_semaphores,
+    std::vector< Semaphore >     image_semaphores
+)
+    : device_( device )
+    , command_pool_( std::move( command_pool ) )
+    , command_buffers_( std::move( command_buffers ) )
+    , frame_fences_( std::move( frame_fences ) )
+    , frame_semaphores_( std::move( frame_semaphores ) )
+    , image_semaphores_( std::move( image_semaphores ) )
 {
 }
 
-auto VulkanCommandAndSync::initialize( VulkanCommandAndSyncSettings const settings )
-    -> utils::Result< void >
+auto VulkanCommandAndSync::create(
+    VulkanGpu const&                   gpu,
+    VulkanCommandAndSyncSettings const settings
+) -> utils::Result< VulkanCommandAndSync >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( gpu_.is_initialized( ) );
     LTB_CHECK_VALID( settings.frame_count > 0U );
 
-    LTB_CHECK( command_pool_.initialize( settings.command_pool ) );
+    auto const& device = gpu.device( );
+
+    LTB_CHECK( auto command_pool, CommandPool::create( device, settings.command_pool ) );
+
+    auto command_buffers  = std::vector< CommandBuffer >{ };
+    auto frame_fences     = std::vector< Fence >{ };
+    auto frame_semaphores = std::vector< Semaphore >{ };
 
     for ( auto frame_index = 0U; frame_index < settings.frame_count; ++frame_index )
     {
-        LTB_CHECK( command_buffers_.emplace_back( gpu_.device( ), command_pool_ ).initialize( ) );
-        LTB_CHECK( frame_fences_.emplace_back( gpu_.device( ) ).initialize( ) );
-        LTB_CHECK( frame_semaphores_.emplace_back( gpu_.device( ) ).initialize( ) );
+        LTB_CHECK( auto command_buffer, CommandBuffer::create( device, command_pool ) );
+        LTB_CHECK( auto frame_fence, Fence::create( device ) );
+        LTB_CHECK( auto frame_semaphore, Semaphore::create( device ) );
+
+        command_buffers.push_back( std::move( command_buffer ) );
+        frame_fences.push_back( std::move( frame_fence ) );
+        frame_semaphores.push_back( std::move( frame_semaphore ) );
     }
 
-    for ( auto image_index = 0UL; image_index < settings.image_count; ++image_index )
+    auto image_semaphores = std::vector< Semaphore >{ };
+    for ( auto image_index = 0U; image_index < settings.image_count; ++image_index )
     {
-        LTB_CHECK( image_semaphores_.emplace_back( gpu_.device( ) ).initialize( ) );
+        LTB_CHECK( auto image_semaphore, Semaphore::create( device ) );
+        image_semaphores.push_back( std::move( image_semaphore ) );
     }
 
-    initialized_ = true;
-
-    return utils::success( );
-}
-
-auto VulkanCommandAndSync::is_initialized( ) const -> bool
-{
-    return initialized_;
+    return VulkanCommandAndSync{
+        device.get( ),
+        std::move( command_pool ),
+        std::move( command_buffers ),
+        std::move( frame_fences ),
+        std::move( frame_semaphores ),
+        std::move( image_semaphores ),
+    };
 }
 
 auto VulkanCommandAndSync::start_frame( Swapchain const& swapchain )
@@ -96,9 +117,9 @@ auto VulkanCommandAndSync::start_frame(
 
     auto const     fences       = std::array{ in_flight_fence };
     constexpr auto wait_for_all = true;
-    VK_CHECK( gpu_.device( ).get( ).waitForFences( fences, wait_for_all, max_possible_timeout ) );
+    VK_CHECK( device_.waitForFences( fences, wait_for_all, max_possible_timeout ) );
 
-    auto const image_index_result = gpu_.device( ).get( ).acquireNextImageKHR(
+    auto const image_index_result = device_.acquireNextImageKHR(
         swapchain.get( ),
         max_possible_timeout,
         image_available_semaphore
@@ -151,7 +172,7 @@ auto VulkanCommandAndSync::start_frame( ResetCommandBuffer const reset_command_b
 
     auto const     fences       = std::array{ in_flight_fence };
     constexpr auto wait_for_all = true;
-    VK_CHECK( gpu_.device( ).get( ).waitForFences( fences, wait_for_all, max_possible_timeout ) );
+    VK_CHECK( device_.waitForFences( fences, wait_for_all, max_possible_timeout ) );
 
     if ( ResetCommandBuffer::Yes == reset_command_buffer )
     {
@@ -202,7 +223,8 @@ auto VulkanCommandAndSync::get_present_semaphore( FrameInfo const& frame )
     LTB_CHECK_VALID( std::numeric_limits< uint32 >::max( ) != frame.image_index );
     while ( image_semaphores_.size( ) <= frame.image_index )
     {
-        LTB_CHECK( image_semaphores_.emplace_back( gpu_.device( ) ).initialize( ) );
+        LTB_CHECK( auto image_semaphore, Semaphore::create( device_ ) );
+        image_semaphores_.push_back( std::move( image_semaphore ) );
     }
     LTB_CHECK_VALID( frame.image_index < image_semaphores_.size( ) );
 
@@ -246,7 +268,7 @@ auto VulkanCommandAndSync::end_frame(
 
     // Reset right before submitting so an early error return can't leave an unsignaled fence.
     auto const fences = std::array{ frame.frame_fence };
-    VK_CHECK( gpu_.device( ).get( ).resetFences( fences ) );
+    VK_CHECK( device_.resetFences( fences ) );
 
     VK_CHECK( submit_queue.submit( submit_info, frame.frame_fence ) );
 

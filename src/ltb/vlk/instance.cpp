@@ -69,6 +69,8 @@ VKAPI_ATTR auto default_debug_callback(
     return false;
 }
 
+constexpr auto api_version_1_4 = uint32_t{ VLK_API_VERSION_1_4 };
+
 constexpr auto debug_create_info = vk::DebugUtilsMessengerCreateInfoEXT{ }
                                        .setMessageSeverity(
                                            vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose
@@ -84,29 +86,28 @@ constexpr auto debug_create_info = vk::DebugUtilsMessengerCreateInfoEXT{ }
 
 } // namespace
 
-Instance::Instance( )
+Instance::Instance(
+    InstanceSettings                                     settings,
+    vk::UniqueInstance                                   instance,
+    std::unique_ptr< vk::detail::DispatchLoaderDynamic > debug_dispatcher,
+    DebugMessenger                                       debug_messenger
+)
+    : settings_( std::move( settings ) )
+    , instance_( std::move( instance ) )
+    , debug_dispatcher_( std::move( debug_dispatcher ) )
+    , debug_messenger_( std::move( debug_messenger ) )
 {
 }
 
-auto Instance::initialize( InstanceSettings settings, window::Window const* const window )
-    -> utils::Result< void >
+auto Instance::create( InstanceSettings settings, window::Window const* const window )
+    -> utils::Result< Instance >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-
-    if ( nullptr != window )
-    {
-        LTB_CHECK_VALID( window->is_initialized( ) );
-    }
-
     auto const app_info = vk::ApplicationInfo( )
                               .setPApplicationName( settings.app_name.c_str( ) )
                               .setApplicationVersion( VLK_MAKE_API_VERSION( 0, 0, 0, 1 ) )
                               .setPEngineName( "ltb::vlk" )
                               .setEngineVersion( VLK_MAKE_API_VERSION( 0, 0, 0, 1 ) )
-                              .setApiVersion( VLK_API_VERSION_1_4 );
+                              .setApiVersion( api_version_1_4 );
 
     auto extensions = settings.extensions;
     if ( nullptr != window )
@@ -154,21 +155,12 @@ auto Instance::initialize( InstanceSettings settings, window::Window const* cons
         spdlog::debug( "vk::createDebugUtilsMessengerEXTUnique()" );
     }
 
-    app_info_         = app_info;
-    settings_         = std::move( settings );
-    instance_         = std::move( instance );
-    debug_dispatcher_ = std::move( debug_dispatcher );
-    debug_messenger_  = std::move( debug_messenger );
-
-    // Point at the stored string since the original may have been moved (short strings).
-    app_info_.setPApplicationName( settings_.app_name.c_str( ) );
-
-    return utils::success( );
-}
-
-auto Instance::is_initialized( ) const -> bool
-{
-    return nullptr != instance_.get( );
+    return Instance{
+        std::move( settings ),
+        std::move( instance ),
+        std::move( debug_dispatcher ),
+        std::move( debug_messenger ),
+    };
 }
 
 auto Instance::get( ) const -> vk::Instance const&
@@ -186,9 +178,9 @@ auto Instance::settings( ) const -> InstanceSettings const&
     return settings_;
 }
 
-auto Instance::app_info( ) const -> vk::ApplicationInfo const&
+auto Instance::api_version( ) const -> uint32_t
 {
-    return app_info_;
+    return api_version_1_4;
 }
 
 } // namespace ltb::vlk

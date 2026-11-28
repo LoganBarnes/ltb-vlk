@@ -20,14 +20,9 @@ struct VulkanImageSettings
 class VulkanImage
 {
 public:
-    explicit( false ) VulkanImage( VulkanGpu& gpu );
-
-    auto initialize( VulkanImageSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
-
-    auto reset( ) -> void;
+    /// \brief Creates an image with its own memory bound to it.
+    static auto create( VulkanGpu const& gpu, VulkanImageSettings settings )
+        -> utils::Result< VulkanImage >;
 
     [[nodiscard( "Const getter" )]]
     auto image( ) const -> Image const&;
@@ -38,12 +33,11 @@ public:
     auto memory( ) -> DeviceMemory&;
 
 private:
-    VulkanGpu& gpu_;
+    VulkanImage( Image image, DeviceMemory memory );
 
-    Image        image_  = { gpu_.device( ) };
-    DeviceMemory memory_ = { gpu_.device( ) };
-
-    bool initialized_ = false;
+    // The memory is destroyed before the image it backs (member order).
+    Image        image_;
+    DeviceMemory memory_;
 };
 
 } // namespace ltb::vlk::objs

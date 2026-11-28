@@ -26,21 +26,6 @@ struct Get
     }
 };
 
-template < typename Object, typename ObjectSettings, typename... Args >
-auto initialize_all( std::vector< ObjectSettings > object_settings, Args&... args )
-    -> utils::Result< std::vector< Object > >
-{
-    auto objects = std::vector< Object >{ };
-    objects.reserve( object_settings.size( ) );
-
-    for ( auto& settings : object_settings )
-    {
-        LTB_CHECK( objects.emplace_back( args... ).initialize( std::move( settings ) ) );
-    }
-
-    return objects;
-}
-
 template < typename Object, typename Data >
 auto get_member_functions(
     std::vector< Object > const&                objects,

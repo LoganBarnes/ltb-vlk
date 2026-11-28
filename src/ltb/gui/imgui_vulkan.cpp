@@ -27,20 +27,17 @@ ScopedImguiVulkan::~ScopedImguiVulkan( )
 }
 
 auto initialize_imgui_vulkan(
-    vlk::objs::VulkanGpu&          gpu,
-    vlk::objs::VulkanPresentation& presentation
+    vlk::objs::VulkanGpu const&          gpu,
+    vlk::objs::VulkanPresentation const& presentation
 ) -> utils::Result< ImguiVulkanHandle >
 {
-    LTB_CHECK_VALID( gpu.is_initialized( ) );
-    LTB_CHECK_VALID( presentation.is_initialized( ) );
-
     constexpr auto queue_type = vlk::QueueType::Graphics;
     LTB_CHECK_VALID( gpu.physical_device( ).queue_families( ).contains( queue_type ) );
     LTB_CHECK_VALID( gpu.device( ).queues( ).contains( queue_type ) );
 
     auto init_info = ::ImGui_ImplVulkan_InitInfo{ };
 
-    init_info.ApiVersion     = gpu.instance( ).app_info( ).apiVersion;
+    init_info.ApiVersion     = gpu.instance( ).api_version( );
     init_info.Instance       = gpu.instance( ).get( );
     init_info.PhysicalDevice = gpu.physical_device( ).get( );
     init_info.Device         = gpu.device( ).get( );

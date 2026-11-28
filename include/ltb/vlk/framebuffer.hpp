@@ -22,12 +22,9 @@ struct FramebufferSettings
 class Framebuffer
 {
 public:
-    Framebuffer( Device& device, RenderPass& render_pass );
-
-    auto initialize( FramebufferSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto
+    create( Device const& device, RenderPass const& render_pass, FramebufferSettings settings )
+        -> utils::Result< Framebuffer >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::Framebuffer const&;
@@ -37,11 +34,10 @@ public:
     auto settings( ) const -> FramebufferSettings const&;
 
 private:
-    Device&     device_;
-    RenderPass& render_pass_;
+    Framebuffer( FramebufferSettings settings, vk::UniqueFramebuffer framebuffer );
 
-    FramebufferSettings   settings_    = { };
-    vk::UniqueFramebuffer framebuffer_ = { };
+    FramebufferSettings   settings_;
+    vk::UniqueFramebuffer framebuffer_;
 };
 
 } // namespace ltb::vlk

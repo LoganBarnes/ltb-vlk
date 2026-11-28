@@ -17,52 +17,41 @@
 namespace ltb::vlk::objs
 {
 
-VulkanPresentation::VulkanPresentation( VulkanGpu& gpu )
-    : gpu_( gpu )
+VulkanPresentation::VulkanPresentation( RenderPass render_pass, Targets targets )
+    : render_pass_( std::move( render_pass ) )
+    , targets_( std::move( targets ) )
 {
 }
 
-auto VulkanPresentation::initialize( VulkanPresentationSettings settings ) -> utils::Result< void >
+auto VulkanPresentation::create( VulkanGpu const& gpu, VulkanPresentationSettings settings )
+    -> utils::Result< VulkanPresentation >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( gpu_.is_initialized( ) );
-    LTB_CHECK_VALID( gpu_.has_surface( ), "presentation needs a GPU created with a window" );
-
-    if ( !swapchain_.has_value( ) )
-    {
-        swapchain_
-            .emplace( gpu_.instance( ), gpu_.surface( ), gpu_.physical_device( ), gpu_.device( ) );
-    }
+    LTB_CHECK_VALID( gpu.has_surface( ), "presentation needs a GPU created with a window" );
 
     if ( ExtentMode::FromSurface == settings.extent_mode )
     {
-        settings.swapchain.extent = gpu_.surface( ).framebuffer_size( );
+        settings.swapchain.extent = gpu.surface( ).framebuffer_size( );
     }
 
-    LTB_CHECK( this->initialize_swapchain(
-        std::move( settings.swapchain ),
-        std::move( settings.render_pass )
-    ) );
+    LTB_CHECK(
+        auto swapchain,
+        Swapchain::create( gpu.device( ), gpu.surface( ), std::move( settings.swapchain ) )
+    );
+    LTB_CHECK(
+        auto render_pass,
+        RenderPass::create( gpu.device( ), std::move( settings.render_pass ), &swapchain )
+    );
+    LTB_CHECK( auto targets, create_targets( gpu, std::move( swapchain ), render_pass ) );
 
-    initialized_ = true;
-
-    return utils::success( );
+    return VulkanPresentation{ std::move( render_pass ), std::move( targets ) };
 }
 
-auto VulkanPresentation::rebuild( VulkanPresentationRebuildSettings settings )
+auto VulkanPresentation::rebuild( VulkanGpu const& gpu, VulkanPresentationRebuildSettings settings )
     -> utils::Result< void >
 {
-    if ( !this->is_initialized( ) )
-    {
-        return LTB_MAKE_UNEXPECTED_ERROR( "VulkanPresentation::rebuild(): not initialized" );
-    }
-
     if ( ExtentMode::FromSurface == settings.extent_mode )
     {
-        settings.swapchain.extent = gpu_.surface( ).framebuffer_size( );
+        settings.swapchain.extent = gpu.surface( ).framebuffer_size( );
     }
 
     // A minimized window has a 0x0 extent. Keep the current swapchain (and everything built
@@ -73,28 +62,37 @@ auto VulkanPresentation::rebuild( VulkanPresentationRebuildSettings settings )
     }
 
     if ( ( Rebuild::IfSizeChanged == settings.rebuild )
-         && ( settings.swapchain.extent == swapchain_->settings( ).extent ) )
+         && ( settings.swapchain.extent == targets_.swapchain.settings( ).extent ) )
     {
         return utils::success( );
     }
 
-    VK_CHECK( gpu_.device( ).get( ).waitIdle( ) );
-
+    VK_CHECK( gpu.device( ).get( ).waitIdle( ) );
     spdlog::debug( "{}", __FUNCTION__ );
 
-    return this->initialize_swapchain( std::move( settings.swapchain ), render_pass_.settings( ) );
-}
+    LTB_CHECK(
+        auto swapchain,
+        Swapchain::create(
+            gpu.device( ),
+            gpu.surface( ),
+            std::move( settings.swapchain ),
+            &targets_.swapchain
+        )
+    );
+    LTB_CHECK( auto targets, create_targets( gpu, std::move( swapchain ), render_pass_ ) );
 
-auto VulkanPresentation::is_initialized( ) const -> bool
-{
-    return initialized_;
+    // The old targets are destroyed here, in reverse dependency order.
+    auto const old_targets = std::exchange( targets_, std::move( targets ) );
+    utils::ignore( old_targets );
+
+    return utils::success( );
 }
 
 auto VulkanPresentation::begin_render_pass( BeginRenderPassSettings const& settings )
     -> utils::Result< void >
 {
-    LTB_CHECK_VALID( settings.image_index < framebuffers_.size( ) );
-    auto& framebuffer = framebuffers_[ settings.image_index ];
+    LTB_CHECK_VALID( settings.image_index < targets_.framebuffers.size( ) );
+    auto& framebuffer = targets_.framebuffers[ settings.image_index ];
 
     auto clear_values = std::vector{
         vk::ClearValue{ }.setColor( {
@@ -104,7 +102,7 @@ auto VulkanPresentation::begin_render_pass( BeginRenderPassSettings const& setti
             settings.color_clear_value.a,
         } ),
     };
-    if ( depth_image_view_.is_initialized( ) )
+    if ( targets_.depth_image_view.has_value( ) )
     {
         clear_values.push_back(
             vk::ClearValue{ }.setDepthStencil( {
@@ -114,8 +112,9 @@ auto VulkanPresentation::begin_render_pass( BeginRenderPassSettings const& setti
         );
     }
 
-    auto const default_render_area = vk::Rect2D{ }.setExtent( swapchain_->settings( ).extent );
-    auto const render_area         = settings.render_area.value_or( default_render_area );
+    auto const default_render_area
+        = vk::Rect2D{ }.setExtent( targets_.swapchain.settings( ).extent );
+    auto const render_area = settings.render_area.value_or( default_render_area );
 
     auto const render_pass_info = vk::RenderPassBeginInfo{ }
                                       .setRenderPass( render_pass_.get( ) )
@@ -128,8 +127,8 @@ auto VulkanPresentation::begin_render_pass( BeginRenderPassSettings const& setti
         = vk::Viewport{ }
               .setX( 0.0F )
               .setY( 0.0F )
-              .setWidth( static_cast< float32 >( swapchain_->settings( ).extent.width ) )
-              .setHeight( static_cast< float32 >( swapchain_->settings( ).extent.height ) )
+              .setWidth( static_cast< float32 >( targets_.swapchain.settings( ).extent.width ) )
+              .setHeight( static_cast< float32 >( targets_.swapchain.settings( ).extent.height ) )
               .setMinDepth( 0.0F )
               .setMaxDepth( 1.0F );
 
@@ -139,7 +138,7 @@ auto VulkanPresentation::begin_render_pass( BeginRenderPassSettings const& setti
     settings.command_buffer.setViewport( first_viewport_index, viewports );
 
     auto const default_scissor
-        = vk::Rect2D{ }.setOffset( { 0, 0 } ).setExtent( swapchain_->settings( ).extent );
+        = vk::Rect2D{ }.setOffset( { 0, 0 } ).setExtent( targets_.swapchain.settings( ).extent );
 
     auto const     scissor             = settings.scissor.value_or( default_scissor );
     auto const     scissors            = std::vector{ scissor };
@@ -151,52 +150,17 @@ auto VulkanPresentation::begin_render_pass( BeginRenderPassSettings const& setti
 
 auto VulkanPresentation::swapchain( ) const -> Swapchain const&
 {
-    return swapchain_.value( );
+    return targets_.swapchain;
 }
 
 auto VulkanPresentation::swapchain( ) -> Swapchain&
 {
-    return swapchain_.value( );
+    return targets_.swapchain;
 }
 
 auto VulkanPresentation::swapchain_image_views( ) const -> std::vector< ImageView > const&
 {
-    return swapchain_image_views_;
-}
-
-auto VulkanPresentation::swapchain_image_views( ) -> std::vector< ImageView >&
-{
-    return swapchain_image_views_;
-}
-
-auto VulkanPresentation::depth_image( ) const -> Image const&
-{
-    return d_image_.image( );
-}
-
-auto VulkanPresentation::depth_image( ) -> Image&
-{
-    return d_image_.image( );
-}
-
-auto VulkanPresentation::depth_memory( ) const -> DeviceMemory const&
-{
-    return d_image_.memory( );
-}
-
-auto VulkanPresentation::depth_memory( ) -> DeviceMemory&
-{
-    return d_image_.memory( );
-}
-
-auto VulkanPresentation::depth_image_view( ) const -> ImageView const&
-{
-    return depth_image_view_;
-}
-
-auto VulkanPresentation::depth_image_view( ) -> ImageView&
-{
-    return depth_image_view_;
+    return targets_.swapchain_image_views;
 }
 
 auto VulkanPresentation::render_pass( ) const -> RenderPass const&
@@ -211,94 +175,92 @@ auto VulkanPresentation::render_pass( ) -> RenderPass&
 
 auto VulkanPresentation::framebuffers( ) const -> std::vector< Framebuffer > const&
 {
-    return framebuffers_;
+    return targets_.framebuffers;
 }
 
-auto VulkanPresentation::framebuffers( ) -> std::vector< Framebuffer >&
+auto VulkanPresentation::create_targets(
+    VulkanGpu const&  gpu,
+    Swapchain         swapchain,
+    RenderPass const& render_pass
+) -> utils::Result< Targets >
 {
-    return framebuffers_;
-}
-
-auto VulkanPresentation::initialize_swapchain(
-    SwapchainSettings  swapchain_settings,
-    RenderPassSettings render_pass_settings
-) -> utils::Result< void >
-{
-    spdlog::debug(
-        "{}: {} x {}",
-        __FUNCTION__,
-        swapchain_settings.extent.width,
-        swapchain_settings.extent.height
-    );
-
-    // No need to reset the render pass here.
-    // It can persist across swapchain recreations.
-    depth_image_view_.reset( );
-    d_image_.reset( );
-    framebuffers_.clear( );
-    swapchain_image_views_.clear( );
-
-    LTB_CHECK( swapchain_->initialize( std::move( swapchain_settings ), Reinitialize::Always ) );
+    auto const& device = gpu.device( );
 
     // The swapchain clamps the requested extent to the surface limits.
-    auto const extent = swapchain_->settings( ).extent;
+    auto const extent = swapchain.settings( ).extent;
+    spdlog::debug( "{}: {} x {}", __FUNCTION__, extent.width, extent.height );
 
-    swapchain_image_views_.reserve( swapchain_->images( ).size( ) );
-    for ( auto const& image : swapchain_->images( ) )
-    {
-        LTB_CHECK( swapchain_image_views_.emplace_back( gpu_.device( ) )
-                       .initialize( {
-                           .image  = image,
-                           .format = swapchain_->image_format( ),
-                       } ) );
-    }
-    LTB_CHECK_VALID( swapchain_->images( ).size( ) == swapchain_image_views_.size( ) );
-
-    if ( vk::Format::eUndefined != render_pass_settings.depth_attachment_format )
-    {
-        auto image = ImageSettings{
-            .extent = { extent.width, extent.height, 1 },
-            .format = render_pass_settings.depth_attachment_format,
-            .usage  = vk::ImageUsageFlagBits::eDepthStencilAttachment,
-        };
-        LTB_CHECK( d_image_.initialize( {
-            .image             = std::move( image ),
-            .memory_properties = vk::MemoryPropertyFlagBits::eDeviceLocal,
-        } ) );
-
-        LTB_CHECK( depth_image_view_.initialize( {
-            .image       = d_image_.image( ).get( ),
-            .format      = render_pass_settings.depth_attachment_format,
-            .aspect_mask = vk::ImageAspectFlagBits::eDepth,
-        } ) );
-    }
-
-    if ( !render_pass_.is_initialized( ) )
+    auto swapchain_image_views = std::vector< ImageView >{ };
+    swapchain_image_views.reserve( swapchain.images( ).size( ) );
+    for ( auto const& image : swapchain.images( ) )
     {
         LTB_CHECK(
-            render_pass_.initialize( std::move( render_pass_settings ), &swapchain_.value( ) )
+            auto image_view,
+            ImageView::create( device, { .image = image, .format = swapchain.image_format( ) } )
+        );
+        swapchain_image_views.push_back( std::move( image_view ) );
+    }
+
+    auto depth_image      = std::optional< VulkanImage >{ };
+    auto depth_image_view = std::optional< ImageView >{ };
+
+    auto const depth_format = render_pass.settings( ).depth_attachment_format;
+    if ( vk::Format::eUndefined != depth_format )
+    {
+        LTB_CHECK(
+            depth_image,
+            VulkanImage::create(
+                gpu,
+                {
+                    .image = {
+                        .extent = { extent.width, extent.height, 1 },
+                        .format = depth_format,
+                        .usage  = vk::ImageUsageFlagBits::eDepthStencilAttachment,
+                    },
+                    .memory_properties = vk::MemoryPropertyFlagBits::eDeviceLocal,
+                }
+            )
+        );
+        LTB_CHECK(
+            depth_image_view,
+            ImageView::create(
+                device,
+                {
+                    .image       = depth_image->image( ).get( ),
+                    .format      = depth_format,
+                    .aspect_mask = vk::ImageAspectFlagBits::eDepth,
+                }
+            )
         );
     }
 
-    framebuffers_.reserve( swapchain_image_views_.size( ) );
-    for ( auto const& image_view : swapchain_image_views_ )
+    auto framebuffers = std::vector< Framebuffer >{ };
+    framebuffers.reserve( swapchain_image_views.size( ) );
+    for ( auto const& image_view : swapchain_image_views )
     {
         auto attachments = std::vector{ image_view.get( ) };
-        if ( depth_image_view_.is_initialized( ) )
+        if ( depth_image_view.has_value( ) )
         {
-            attachments.push_back( depth_image_view_.get( ) );
+            attachments.push_back( depth_image_view->get( ) );
         }
-
-        LTB_CHECK( framebuffers_.emplace_back( gpu_.device( ), render_pass_ )
-                       .initialize( {
-                           .attachments = attachments,
-                           .extent      = swapchain_->settings( ).extent,
-                           .layers      = 1U,
-                       } ) );
+        LTB_CHECK(
+            auto framebuffer,
+            Framebuffer::create(
+                device,
+                render_pass,
+                { .attachments = std::move( attachments ), .extent = extent, .layers = 1U }
+            )
+        );
+        framebuffers.push_back( std::move( framebuffer ) );
     }
-    LTB_CHECK_VALID( swapchain_image_views_.size( ) == framebuffers_.size( ) );
 
-    return utils::success( );
+    return Targets{
+        std::move( swapchain ),
+        std::move( swapchain_image_views ),
+        std::move( depth_image ),
+        std::move( depth_image_view ),
+        std::move( framebuffers ),
+    };
 }
 
 } // namespace ltb::vlk::objs

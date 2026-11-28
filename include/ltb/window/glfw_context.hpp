@@ -13,15 +13,8 @@ namespace ltb::window
 class GlfwContext
 {
 public:
-    /// \brief Creates an uninitialized instance.
-    GlfwContext( ) = default;
-
-    /// \brief Initializes the GLFW library.
-    auto initialize( ) -> utils::Result< void >;
-
-    /// \brief Returns true if the GLFW library was initialized successfully.
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    /// \brief Initializes the GLFW library. It is terminated when the context is destroyed.
+    static auto create( ) -> utils::Result< GlfwContext >;
 
     /// \brief Polls for input events and returns immediately.
     auto poll_events( ) const -> void;
@@ -30,8 +23,10 @@ public:
     auto wait_for_events( ) const -> void;
 
 private:
+    explicit GlfwContext( GlfwHandle glfw );
+
     /// \brief RAII object to handle a GLFW context.
-    GlfwHandle glfw_ = nullptr;
+    GlfwHandle glfw_;
 };
 
 } // namespace ltb::window

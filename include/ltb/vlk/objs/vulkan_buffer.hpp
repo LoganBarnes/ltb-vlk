@@ -27,14 +27,9 @@ struct VulkanBufferSettings
 class VulkanBuffer
 {
 public:
-    explicit( false ) VulkanBuffer( VulkanGpu& gpu );
-
-    auto initialize( VulkanBufferSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
-
-    auto reset( ) -> void;
+    /// \brief Creates a buffer with its own memory, bound and (optionally) mapped.
+    static auto create( VulkanGpu const& gpu, VulkanBufferSettings settings )
+        -> utils::Result< VulkanBuffer >;
 
     [[nodiscard( "Const getter" )]]
     auto layout( ) const -> MemoryLayout const&;
@@ -52,17 +47,15 @@ public:
     auto mapped_data( ) const -> uint8*;
 
 private:
-    /// \brief Allocates and binds memory for an initialized buffer. The caller resets on failure.
-    auto initialize_resources( VulkanBufferSettings& settings ) -> utils::Result< void >;
+    VulkanBuffer( MemoryLayout layout, Buffer buffer, DeviceMemory memory, uint8* mapped_data );
 
-    VulkanGpu& gpu_;
+    // The memory is destroyed before the buffer it backs (member order).
+    MemoryLayout layout_;
+    Buffer       buffer_;
+    DeviceMemory memory_;
 
-    MemoryLayout layout_      = { };
-    Buffer       buffer_      = { gpu_.device( ) };
-    DeviceMemory memory_      = { gpu_.device( ) };
-    uint8*       mapped_data_ = nullptr;
-
-    bool initialized_ = false;
+    /// \brief Null unless the buffer was created with `store_mapped_value`.
+    uint8* mapped_data_;
 };
 
 } // namespace ltb::vlk::objs

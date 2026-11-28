@@ -13,18 +13,15 @@
 namespace ltb::vlk
 {
 
-ImageView::ImageView( Device& device )
-    : device_( device )
+ImageView::ImageView( ImageViewSettings settings, vk::UniqueImageView image_view )
+    : settings_( std::move( settings ) )
+    , image_view_( std::move( image_view ) )
 {
 }
 
-auto ImageView::initialize( ImageViewSettings settings ) -> utils::Result< void >
+auto ImageView::create( Device const& device, ImageViewSettings settings )
+    -> utils::Result< ImageView >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
     LTB_CHECK_VALID( nullptr != settings.image );
 
     auto const create_info = vk::ImageViewCreateInfo{ }
@@ -41,18 +38,13 @@ auto ImageView::initialize( ImageViewSettings settings ) -> utils::Result< void 
                                          .setLayerCount( settings.layer_count )
                                  );
 
-    VK_CHECK( auto image_view, device_.get( ).createImageViewUnique( create_info ) );
+    VK_CHECK( auto image_view, device.get( ).createImageViewUnique( create_info ) );
     spdlog::debug( "vk::createImageViewUnique()" );
 
-    settings_   = std::move( settings );
-    image_view_ = std::move( image_view );
-
-    return utils::success( );
-}
-
-auto ImageView::is_initialized( ) const -> bool
-{
-    return nullptr != image_view_.get( );
+    return ImageView{
+        std::move( settings ),
+        std::move( image_view ),
+    };
 }
 
 auto ImageView::get( ) const -> vk::ImageView const&
@@ -63,12 +55,6 @@ auto ImageView::get( ) const -> vk::ImageView const&
 auto ImageView::get( ) -> vk::ImageView&
 {
     return image_view_.get( );
-}
-
-auto ImageView::reset( ) -> void
-{
-    image_view_ = { };
-    settings_   = { };
 }
 
 auto ImageView::settings( ) const -> ImageViewSettings const&

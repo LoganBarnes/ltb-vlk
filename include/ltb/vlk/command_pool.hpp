@@ -21,24 +21,18 @@ struct CommandPoolSettings
 class CommandPool
 {
 public:
-    CommandPool( Device& device, PhysicalDevice& physical_device );
-
-    auto initialize( ) -> utils::Result< void >;
-    auto initialize( CommandPoolSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create( Device const& device, CommandPoolSettings settings = { } )
+        -> utils::Result< CommandPool >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::CommandPool const&;
     auto get( ) -> vk::CommandPool&;
 
 private:
-    Device&         device_;
-    PhysicalDevice& physical_device_;
+    CommandPool( CommandPoolSettings settings, vk::UniqueCommandPool command_pool );
 
-    CommandPoolSettings   settings_     = { };
-    vk::UniqueCommandPool command_pool_ = { };
+    CommandPoolSettings   settings_;
+    vk::UniqueCommandPool command_pool_;
 };
 
 } // namespace ltb::vlk

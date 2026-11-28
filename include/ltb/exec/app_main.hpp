@@ -17,16 +17,18 @@ namespace detail
 {
 
 template < typename WindowedApp >
-auto windowed_app_main_impl( window::WindowSettings window_settings ) -> utils::Result< void >
+auto windowed_app_main_impl( window::WindowSettings const& window_settings )
+    -> utils::Result< void >
 {
 #if !defined( NDEBUG )
     spdlog::set_level( spdlog::level::debug );
 #endif
 
-    auto glfw   = window::GlfwContext{ };
-    auto window = window::GlfwWindow{ glfw, std::move( window_settings ) };
+    LTB_CHECK( auto const glfw, window::GlfwContext::create( ) );
+    LTB_CHECK( auto const window, window::GlfwWindow::create( glfw, window_settings ) );
 
-    auto app = WindowedApp{ glfw, window };
+    // The window stays where it is from here on: the app's GPU objects point to it.
+    LTB_CHECK( auto app, WindowedApp::create( window ) );
 
     return window::run_update_loop( glfw, window, app );
 }
@@ -36,8 +38,7 @@ auto windowed_app_main_impl( window::WindowSettings window_settings ) -> utils::
 template < typename WindowedApp >
 auto windowed_app_main( window::WindowSettings window_settings ) -> int32
 {
-    if ( auto result
-         = detail::windowed_app_main_impl< WindowedApp >( std::move( window_settings ) ) )
+    if ( auto result = detail::windowed_app_main_impl< WindowedApp >( window_settings ) )
     {
         spdlog::info( "Exiting without errors" );
         return EXIT_SUCCESS;

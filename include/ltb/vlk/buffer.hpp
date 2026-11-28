@@ -30,18 +30,11 @@ struct BufferSettings
 class Buffer
 {
 public:
-    explicit( false ) Buffer( Device& device );
-
-    auto initialize( BufferSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create( Device const& device, BufferSettings settings ) -> utils::Result< Buffer >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::Buffer const&;
     auto get( ) -> vk::Buffer&;
-
-    auto reset( ) -> void;
 
     [[nodiscard( "Const getter" )]]
     auto settings( ) const -> BufferSettings const&;
@@ -50,11 +43,15 @@ public:
     auto memory_requirements( ) const -> vk::MemoryRequirements const&;
 
 private:
-    Device& device_;
+    Buffer(
+        BufferSettings         settings,
+        vk::UniqueBuffer       buffer,
+        vk::MemoryRequirements memory_requirements
+    );
 
-    BufferSettings         settings_            = { };
-    vk::UniqueBuffer       buffer_              = { };
-    vk::MemoryRequirements memory_requirements_ = { };
+    BufferSettings         settings_;
+    vk::UniqueBuffer       buffer_;
+    vk::MemoryRequirements memory_requirements_;
 };
 
 } // namespace ltb::vlk

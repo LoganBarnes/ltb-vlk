@@ -13,21 +13,17 @@ auto main( ltb::int32 const argc, char const* argv[] ) -> int
 {
     ltb::utils::ignore( argc, argv );
 
-    auto app = ltb::RawApp{ };
-    if ( auto result = app.initialize( ) )
+    auto app = ltb::RawApp::create( );
+    if ( !app )
     {
-        while ( app.running( ) )
-        {
-            app.render( );
-        }
-    }
-    else
-    {
-        spdlog::error(
-            "Failed to initialize the application: {}",
-            result.error( ).debug_error_message( )
-        );
+        spdlog::
+            error( "Failed to create the application: {}", app.error( ).debug_error_message( ) );
+        return EXIT_FAILURE;
     }
 
-    app.cleanup( );
+    while ( app->running( ) )
+    {
+        app->render( );
+    }
+    return EXIT_SUCCESS;
 }

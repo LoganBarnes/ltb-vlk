@@ -6,18 +6,6 @@
 namespace ltb
 {
 
-HeadlessApp::HeadlessApp( ) = default;
-
-auto HeadlessApp::initialize( ) -> utils::Result< exec::UpdateLoopStatus >
-{
-    return exec::UpdateLoopStatus{ };
-}
-
-auto HeadlessApp::is_initialized( ) const -> bool
-{
-    return true;
-}
-
 auto HeadlessApp::fixed_step_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests
 {
     auto requests = status.requests;

@@ -8,6 +8,10 @@
 #include "ltb/vlk/fwd.hpp"
 #include "ltb/vlk/vulkan.hpp"
 
+// standard
+#include <memory>
+#include <vector>
+
 namespace ltb::vlk
 {
 
@@ -15,7 +19,7 @@ namespace ltb::vlk
 ///
 /// `subpasses` point into this struct's own `color_attachment_refs` and
 /// `depth_attachment_ref`, so after a copy or move those pointers still refer to the
-/// original object. RenderPass::initialize() re-points them, so pass settings to it by
+/// original object. RenderPass::create() re-points them, so pass settings to it by
 /// value and don't use the subpass pointers of a copy directly.
 struct RenderPassSettings
 {
@@ -89,29 +93,27 @@ auto render_pass_settings_2d( vk::Format color_format ) -> RenderPassSettings;
 class RenderPass
 {
 public:
-    explicit( false ) RenderPass( Device& device );
-
-    auto initialize( RenderPassSettings settings ) -> utils::Result< void >;
-    auto initialize( RenderPassSettings settings, Swapchain const* swapchain )
-        -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    /// \brief Creates a render pass. An attachment with an undefined format that is
+    ///        presented takes its format from `swapchain`, if one is given.
+    static auto create(
+        Device const&      device,
+        RenderPassSettings settings,
+        Swapchain const*   swapchain = nullptr
+    ) -> utils::Result< RenderPass >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::RenderPass const&;
     auto get( ) -> vk::RenderPass&;
 
-    auto reset( ) -> void;
-
     [[nodiscard( "Const getter" )]]
     auto settings( ) const -> RenderPassSettings const&;
 
 private:
-    Device& device_;
+    RenderPass( std::unique_ptr< RenderPassSettings > settings, vk::UniqueRenderPass render_pass );
 
-    RenderPassSettings   settings_    = { };
-    vk::UniqueRenderPass render_pass_ = { };
+    // On the heap so the pointers inside the settings stay valid when the render pass moves.
+    std::unique_ptr< RenderPassSettings > settings_;
+    vk::UniqueRenderPass                  render_pass_;
 };
 
 } // namespace ltb::vlk

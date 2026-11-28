@@ -26,17 +26,14 @@ class VulkanGpu
 {
 public:
     /// \brief A GPU with no window or surface (compute and offscreen rendering only).
-    VulkanGpu( );
+    static auto create( VulkanGpuSettings settings = { } ) -> utils::Result< VulkanGpu >;
 
-    /// \brief A GPU capable of presenting to the given window, which has to outlive this
-    ///        object. Use `window::GlfwWindow`, `window::ExternalGlfwWindow` for a GLFW
-    ///        window created elsewhere, or any other `window::Window` implementation.
-    explicit( false ) VulkanGpu( window::Window const& window );
-
-    auto initialize( VulkanGpuSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    /// \brief A GPU capable of presenting to the given window, which has to stay where it
+    ///        is for as long as this object exists. Use `window::GlfwWindow`,
+    ///        `window::ExternalGlfwWindow` for a GLFW window created elsewhere, or any other
+    ///        `window::Window` implementation.
+    static auto create( window::Window const& window, VulkanGpuSettings settings = { } )
+        -> utils::Result< VulkanGpu >;
 
     [[nodiscard( "Const getter" )]]
     auto instance( ) const -> Instance const&;
@@ -53,7 +50,6 @@ public:
 
     [[nodiscard( "Const getter" )]]
     auto physical_device( ) const -> PhysicalDevice const&;
-    auto physical_device( ) -> PhysicalDevice&;
 
     [[nodiscard( "Const getter" )]]
     auto device( ) const -> Device const&;
@@ -64,17 +60,21 @@ public:
     auto descriptor_pool( ) -> DescriptorPool&;
 
 private:
-    /// \brief Null if this GPU was created without a window.
-    window::Window const* window_ = nullptr;
+    VulkanGpu(
+        Instance                 instance,
+        std::optional< Surface > surface,
+        Device                   device,
+        DescriptorPool           descriptor_pool
+    );
 
-    Instance                 instance_        = { };
-    std::optional< Surface > surface_         = std::nullopt;
-    PhysicalDevice           physical_device_ = { instance_ };
-    Device                   device_          = { physical_device_ };
+    static auto create( window::Window const* window, VulkanGpuSettings settings )
+        -> utils::Result< VulkanGpu >;
 
-    DescriptorPool descriptor_pool_ = { device_ };
-
-    bool initialized_ = false;
+    // Declared in dependency order, so they are destroyed in reverse.
+    Instance                 instance_;
+    std::optional< Surface > surface_;
+    Device                   device_;
+    DescriptorPool           descriptor_pool_;
 };
 
 } // namespace ltb::vlk::objs

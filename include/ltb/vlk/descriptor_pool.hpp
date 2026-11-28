@@ -38,12 +38,8 @@ struct DescriptorPoolSettings
 class DescriptorPool
 {
 public:
-    explicit( false ) DescriptorPool( Device& device );
-
-    auto initialize( DescriptorPoolSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create( Device const& device, DescriptorPoolSettings settings )
+        -> utils::Result< DescriptorPool >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::DescriptorPool const&;
@@ -53,10 +49,10 @@ public:
     auto settings( ) const -> DescriptorPoolSettings const&;
 
 private:
-    Device& device_;
+    DescriptorPool( DescriptorPoolSettings settings, vk::UniqueDescriptorPool descriptor_pool );
 
-    DescriptorPoolSettings   settings_        = { };
-    vk::UniqueDescriptorPool descriptor_pool_ = { };
+    DescriptorPoolSettings   settings_;
+    vk::UniqueDescriptorPool descriptor_pool_;
 };
 
 } // namespace ltb::vlk

@@ -19,32 +19,20 @@
 namespace ltb::vlk
 {
 
-GraphicsPipeline::GraphicsPipeline(
-    Device&                      device,
-    RenderPass&                  render_pass,
-    std::vector< ShaderModule >& shader_modules,
-    PipelineLayout&              pipeline_layout
-)
-    : device_( device )
-    , render_pass_( render_pass )
-    , shader_modules_( shader_modules )
-    , pipeline_layout_( pipeline_layout )
+GraphicsPipeline::GraphicsPipeline( GraphicsPipelineSettings settings, vk::UniquePipeline pipeline )
+    : settings_( std::move( settings ) )
+    , pipeline_( std::move( pipeline ) )
 {
 }
 
-auto GraphicsPipeline::initialize( GraphicsPipelineSettings settings ) -> utils::Result< void >
+auto GraphicsPipeline::create(
+    Device const&                      device,
+    RenderPass const&                  render_pass,
+    std::vector< ShaderModule > const& shader_modules,
+    PipelineLayout const&              pipeline_layout,
+    GraphicsPipelineSettings           settings
+) -> utils::Result< GraphicsPipeline >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
-    LTB_CHECK_VALID( render_pass_.is_initialized( ) );
-    LTB_CHECK_VALID( pipeline_layout_.is_initialized( ) );
-    for ( auto& shader_module : shader_modules_ )
-    {
-        LTB_CHECK_VALID( shader_module.is_initialized( ) );
-    }
 
     if ( settings.viewport_state
          && ( ( !settings.viewports.empty( ) ) || ( !settings.scissors.empty( ) ) ) )
@@ -55,8 +43,7 @@ auto GraphicsPipeline::initialize( GraphicsPipelineSettings settings ) -> utils:
         );
     }
 
-    auto const shader_stages = shader_modules_
-                             | std::views::transform( GetShaderStageCreateInfo{ } )
+    auto const shader_stages = shader_modules | std::views::transform( GetShaderStageCreateInfo{ } )
                              | std::ranges::to< std::vector >( );
 
     auto const vertex_input_info
@@ -78,7 +65,7 @@ auto GraphicsPipeline::initialize( GraphicsPipelineSettings settings ) -> utils:
     // The number of blend states must match the subpass's color attachment count (zero for
     // depth-only passes, more for multiple render targets).
     constexpr auto subpass_index = 0U;
-    auto const&    subpasses     = render_pass_.settings( ).subpasses;
+    auto const&    subpasses     = render_pass.settings( ).subpasses;
     LTB_CHECK_VALID( subpass_index < subpasses.size( ) );
     auto const color_attachment_count = subpasses[ subpass_index ].colorAttachmentCount;
 
@@ -137,26 +124,21 @@ auto GraphicsPipeline::initialize( GraphicsPipelineSettings settings ) -> utils:
             .setPDepthStencilState( depth_stencil_ptr )
             .setPColorBlendState( &color_blending )
             .setPDynamicState( &dynamic_state )
-            .setLayout( pipeline_layout_.get( ) )
-            .setRenderPass( render_pass_.get( ) )
+            .setLayout( pipeline_layout.get( ) )
+            .setRenderPass( render_pass.get( ) )
             .setSubpass( subpass_index ),
     };
 
     VK_CHECK(
         auto pipelines,
-        device_.get( ).createGraphicsPipelinesUnique( nullptr, pipeline_infos )
+        device.get( ).createGraphicsPipelinesUnique( nullptr, pipeline_infos )
     );
     spdlog::debug( "vk::createGraphicsPipelinesUnique()" );
 
-    settings_ = std::move( settings );
-    pipeline_ = std::move( pipelines.front( ) );
-
-    return utils::success( );
-}
-
-auto GraphicsPipeline::is_initialized( ) const -> bool
-{
-    return nullptr != pipeline_.get( );
+    return GraphicsPipeline{
+        std::move( settings ),
+        std::move( pipelines.front( ) ),
+    };
 }
 
 auto GraphicsPipeline::get( ) const -> vk::Pipeline const&
@@ -167,12 +149,6 @@ auto GraphicsPipeline::get( ) const -> vk::Pipeline const&
 auto GraphicsPipeline::get( ) -> vk::Pipeline&
 {
     return pipeline_.get( );
-}
-
-auto GraphicsPipeline::reset( ) -> void
-{
-    pipeline_.reset( );
-    settings_ = { };
 }
 
 auto GraphicsPipeline::settings( ) const -> GraphicsPipelineSettings const&

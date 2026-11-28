@@ -33,16 +33,19 @@ struct VulkanGraphicsPipelineSettings
 class VulkanGraphicsPipeline
 {
 public:
-    // Creates a pipeline that is compatible with the presentation's render pass.
-    VulkanGraphicsPipeline( VulkanGpu& gpu, VulkanPresentation& presentation );
+    /// \brief Creates a pipeline that is compatible with the presentation's render pass.
+    static auto create(
+        VulkanGpu const&               gpu,
+        VulkanPresentation const&      presentation,
+        VulkanGraphicsPipelineSettings settings
+    ) -> utils::Result< VulkanGraphicsPipeline >;
 
-    // Creates a pipeline that is compatible with any (e.g. offscreen) render pass.
-    VulkanGraphicsPipeline( VulkanGpu& gpu, RenderPass& render_pass );
-
-    auto initialize( VulkanGraphicsPipelineSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    /// \brief Creates a pipeline that is compatible with any (e.g. offscreen) render pass.
+    static auto create(
+        VulkanGpu const&               gpu,
+        RenderPass const&              render_pass,
+        VulkanGraphicsPipelineSettings settings
+    ) -> utils::Result< VulkanGraphicsPipeline >;
 
     auto bind( vk::CommandBuffer const& command_buffer ) -> void;
 
@@ -69,29 +72,20 @@ public:
     auto pipeline( ) -> GraphicsPipeline&;
 
 private:
-    VulkanGpu&  gpu_;
-    RenderPass& render_pass_;
+    VulkanGraphicsPipeline(
+        std::vector< ShaderModule >        shader_modules,
+        std::vector< DescriptorSetLayout > descriptor_set_layouts,
+        std::vector< DescriptorSets >      descriptor_sets,
+        PipelineLayout                     pipeline_layout,
+        GraphicsPipeline                   pipeline
+    );
 
-    std::vector< ShaderModule > shader_modules_ = { };
-
-    std::vector< DescriptorSetLayout > descriptor_set_layouts_ = { };
-    std::vector< DescriptorSets >      descriptor_sets_        = { };
-
-    PipelineLayout pipeline_layout_ = { gpu_.device( ) };
-
-    GraphicsPipeline pipeline_ = {
-        gpu_.device( ),
-        render_pass_,
-        shader_modules_,
-        pipeline_layout_,
-    };
-
-    bool initialized_ = false;
+    // Declared in dependency order, so they are destroyed in reverse.
+    std::vector< ShaderModule >        shader_modules_;
+    std::vector< DescriptorSetLayout > descriptor_set_layouts_;
+    std::vector< DescriptorSets >      descriptor_sets_;
+    PipelineLayout                     pipeline_layout_;
+    GraphicsPipeline                   pipeline_;
 };
-
-auto default_initialization(
-    VulkanGraphicsPipeline&        setup,
-    VulkanGraphicsPipelineSettings settings
-) -> utils::Result< void >;
 
 } // namespace ltb::vlk::objs

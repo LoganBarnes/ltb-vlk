@@ -145,7 +145,7 @@ auto request_no_senders_notification( mach_port_t const port ) -> utils::Result<
     );
     if ( KERN_SUCCESS != result )
     {
-        return tl::make_unexpected( mach_error( "mach_port_request_notification", result ) );
+        return std::unexpected( mach_error( "mach_port_request_notification", result ) );
     }
     // Replaces an earlier request (if any). Dropping its send-once right sends a
     // send-once notification, which `receive` ignores.
@@ -260,7 +260,7 @@ auto Channel::connect( ChannelAddress const& address ) -> utils::Result< Channel
         {
             return LTB_MAKE_UNEXPECTED_ERROR( "Nothing is listening at '{}' any more", address );
         }
-        return tl::make_unexpected( mach_error( "mach_msg (connect)", result ) );
+        return std::unexpected( mach_error( "mach_msg (connect)", result ) );
     }
     // The listener owns its side of the connection now.
     peer_receive_port.release( );
@@ -356,7 +356,7 @@ auto Channel::send(
             );
 
         default:
-            return tl::make_unexpected( mach_error( "mach_msg (send)", result ) );
+            return std::unexpected( mach_error( "mach_msg (send)", result ) );
     }
 }
 
@@ -382,7 +382,7 @@ auto Channel::receive( std::span< std::byte > const buffer ) const -> utils::Res
         }
         if ( MACH_MSG_SUCCESS != result )
         {
-            return tl::make_unexpected( mach_error( "mach_msg (receive)", result ) );
+            return std::unexpected( mach_error( "mach_msg (receive)", result ) );
         }
 
         auto* const header = message.header( );
@@ -523,7 +523,7 @@ auto ChannelListener::listen( ChannelAddress const& address ) -> utils::Result< 
          );
          KERN_SUCCESS != limit_result )
     {
-        return tl::make_unexpected( mach_error( "mach_port_set_attributes", limit_result ) );
+        return std::unexpected( mach_error( "mach_port_set_attributes", limit_result ) );
     }
 
     return listener;
@@ -555,7 +555,7 @@ auto ChannelListener::accept( ) -> utils::Result< std::optional< Channel > >
         }
         if ( MACH_MSG_SUCCESS != result )
         {
-            return tl::make_unexpected( mach_error( "mach_msg (accept)", result ) );
+            return std::unexpected( mach_error( "mach_msg (accept)", result ) );
         }
 
         auto* const header  = buffer.header( );

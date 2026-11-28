@@ -6,6 +6,7 @@
 // project
 #include "ltb/utils/result.hpp"
 #include "ltb/vlk/fwd.hpp"
+#include "ltb/vlk/physical_device.hpp"
 #include "ltb/vlk/queue_types.hpp"
 #include "ltb/vlk/vulkan.hpp"
 
@@ -15,12 +16,9 @@ namespace ltb::vlk
 class Device
 {
 public:
-    explicit( false ) Device( PhysicalDevice& physical_device );
-
-    auto initialize( ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    /// \brief Creates a logical device for the selected GPU. The device keeps its own copy
+    ///        of `physical_device`, available from `physical_device()`.
+    static auto create( PhysicalDevice physical_device ) -> utils::Result< Device >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::Device const&;
@@ -38,11 +36,17 @@ public:
     auto fifo_latest_ready_enabled( ) const -> bool;
 
 private:
-    PhysicalDevice& physical_device_;
+    Device(
+        PhysicalDevice   physical_device,
+        vk::UniqueDevice device,
+        QueueMap         queues,
+        bool             fifo_latest_ready_enabled
+    );
 
-    vk::UniqueDevice device_                    = { };
-    QueueMap         queues_                    = { };
-    bool             fifo_latest_ready_enabled_ = false;
+    PhysicalDevice   physical_device_;
+    vk::UniqueDevice device_;
+    QueueMap         queues_;
+    bool             fifo_latest_ready_enabled_;
 };
 
 } // namespace ltb::vlk

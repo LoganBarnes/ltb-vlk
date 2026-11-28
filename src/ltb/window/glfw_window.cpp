@@ -12,29 +12,27 @@
 namespace ltb::window
 {
 
-GlfwWindow::GlfwWindow( GlfwContext& context, WindowSettings settings )
-    : context_( context )
-    , settings_( std::move( settings ) )
+GlfwWindow::GlfwWindow( GlfwWindowHandle window, std::unique_ptr< CallbackData > callback_data )
+    : window_( std::move( window ) )
+    , callback_data_( std::move( callback_data ) )
 {
 }
 
-auto GlfwWindow::initialize( ) -> utils::Result< void >
+auto GlfwWindow::create( GlfwContext const& context, WindowSettings const& settings )
+    -> utils::Result< GlfwWindow >
 {
-    if ( is_initialized( ) )
-    {
-        return utils::success( );
-    }
+    // The context isn't used directly: having one proves GLFW is initialized.
+    utils::ignore( context );
 
-    LTB_CHECK( context_.initialize( ) );
-    LTB_CHECK( apply_window_hints( settings_ ) );
-    LTB_CHECK( auto const initial_size, get_initial_window_size( settings_ ) );
+    LTB_CHECK( apply_window_hints( settings ) );
+    LTB_CHECK( auto const initial_size, get_initial_window_size( settings ) );
 
     // Create the window.
     auto window = GlfwWindowHandle{
         ::glfwCreateWindow(
             initial_size.x,
             initial_size.y,
-            settings_.title.data( ),
+            settings.title.data( ),
             nullptr,
             nullptr
         ),
@@ -47,51 +45,28 @@ auto GlfwWindow::initialize( ) -> utils::Result< void >
 
     LTB_CHECK( auto callback_data, set_callbacks( window.get( ) ) );
 
-    // No more errors can occur, so the resources can be moved.
-    window_        = std::move( window );
-    callback_data_ = std::move( callback_data );
-
-    return utils::success( );
-}
-
-auto GlfwWindow::is_initialized( ) const -> bool
-{
-    return window_ && callback_data_;
+    return GlfwWindow{ std::move( window ), std::move( callback_data ) };
 }
 
 auto GlfwWindow::should_close( ) const -> bool
 {
-    if ( !is_initialized( ) )
-    {
-        return true;
-    }
     return ::glfwWindowShouldClose( window_.get( ) );
 }
 
 auto GlfwWindow::resized( ) const -> std::optional< glm::ivec2 >
 {
-    if ( !is_initialized( ) )
-    {
-        return std::nullopt;
-    }
     return callback_data_->resized_framebuffer;
 }
 
 auto GlfwWindow::reset_callback_data( ) const -> void
 {
-    if ( is_initialized( ) )
-    {
-        callback_data_->resized_framebuffer = std::nullopt;
-    }
+    callback_data_->resized_framebuffer = std::nullopt;
 }
 
 auto GlfwWindow::framebuffer_size( ) const -> glm::ivec2
 {
     auto size = glm::ivec2{ 0, 0 };
-    if ( is_initialized( ) )
-    {
-        ::glfwGetFramebufferSize( window_.get( ), &size.x, &size.y );
-    }
+    ::glfwGetFramebufferSize( window_.get( ), &size.x, &size.y );
     return size;
 }
 

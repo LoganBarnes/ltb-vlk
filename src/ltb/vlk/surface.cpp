@@ -15,31 +15,18 @@
 namespace ltb::vlk
 {
 
-Surface::Surface( window::Window const& window, Instance& instance )
-    : window_( window )
-    , instance_( instance )
+Surface::Surface( window::Window const& window, vk::UniqueSurfaceKHR surface )
+    : window_( &window )
+    , surface_( std::move( surface ) )
 {
 }
 
-auto Surface::initialize( ) -> utils::Result< void >
+auto Surface::create( Instance const& instance, window::Window const& window )
+    -> utils::Result< Surface >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( window_.is_initialized( ) );
-    LTB_CHECK_VALID( instance_.is_initialized( ) );
+    LTB_CHECK( auto const surface, window.create_vulkan_surface( instance.get( ) ) );
 
-    LTB_CHECK( auto const surface, window_.create_vulkan_surface( instance_.get( ) ) );
-
-    surface_ = vk::UniqueSurfaceKHR{ surface, instance_.get( ) };
-
-    return utils::success( );
-}
-
-auto Surface::is_initialized( ) const -> bool
-{
-    return nullptr != surface_.get( );
+    return Surface{ window, vk::UniqueSurfaceKHR{ surface, instance.get( ) } };
 }
 
 auto Surface::get( ) const -> vk::SurfaceKHR const&
@@ -55,7 +42,7 @@ auto Surface::get( ) -> vk::SurfaceKHR&
 auto Surface::framebuffer_size( ) const -> vk::Extent2D
 {
     // A minimized window can report a size of zero, but never a negative one.
-    auto const size = glm::max( window_.framebuffer_size( ), glm::ivec2{ 0, 0 } );
+    auto const size = glm::max( window_->framebuffer_size( ), glm::ivec2{ 0, 0 } );
 
     return {
         static_cast< uint32 >( size.x ),

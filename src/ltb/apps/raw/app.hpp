@@ -31,6 +31,7 @@
 
 // project
 #include "ltb/utils/result.hpp"
+#include "ltb/window/glfw_utils.hpp"
 
 // external
 #include <GL/gl3w.h>
@@ -39,24 +40,23 @@
 namespace ltb
 {
 
+/// \brief An OpenGL scratch app: a GLFW window with an OpenGL context.
 class RawApp
-
 {
 public:
-    explicit RawApp( );
-
-    auto initialize( ) -> utils::Result< void >;
+    static auto create( ) -> utils::Result< RawApp >;
 
     [[nodiscard( "Const getter" )]]
     auto running( ) const -> bool;
 
     auto render( ) const -> void;
 
-    auto cleanup( ) -> void;
-
 private:
-    int         glfw_init_ = 0;
-    GLFWwindow* window_    = nullptr;
+    RawApp( window::GlfwHandle glfw, window::GlfwWindowHandle window );
+
+    // The window is destroyed before GLFW is terminated (member order).
+    window::GlfwHandle       glfw_;
+    window::GlfwWindowHandle window_;
 };
 
 } // namespace ltb

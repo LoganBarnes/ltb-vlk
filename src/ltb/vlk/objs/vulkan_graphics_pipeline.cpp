@@ -17,68 +17,105 @@
 namespace ltb::vlk::objs
 {
 
-VulkanGraphicsPipeline::VulkanGraphicsPipeline( VulkanGpu& gpu, VulkanPresentation& presentation )
-    : VulkanGraphicsPipeline( gpu, presentation.render_pass( ) )
+VulkanGraphicsPipeline::VulkanGraphicsPipeline(
+    std::vector< ShaderModule >        shader_modules,
+    std::vector< DescriptorSetLayout > descriptor_set_layouts,
+    std::vector< DescriptorSets >      descriptor_sets,
+    PipelineLayout                     pipeline_layout,
+    GraphicsPipeline                   pipeline
+)
+    : shader_modules_( std::move( shader_modules ) )
+    , descriptor_set_layouts_( std::move( descriptor_set_layouts ) )
+    , descriptor_sets_( std::move( descriptor_sets ) )
+    , pipeline_layout_( std::move( pipeline_layout ) )
+    , pipeline_( std::move( pipeline ) )
 {
 }
 
-VulkanGraphicsPipeline::VulkanGraphicsPipeline( VulkanGpu& gpu, RenderPass& render_pass )
-    : gpu_( gpu )
-    , render_pass_( render_pass )
+auto VulkanGraphicsPipeline::create(
+    VulkanGpu const&               gpu,
+    VulkanPresentation const&      presentation,
+    VulkanGraphicsPipelineSettings settings
+) -> utils::Result< VulkanGraphicsPipeline >
 {
+    return VulkanGraphicsPipeline::
+        create( gpu, presentation.render_pass( ), std::move( settings ) );
 }
 
-auto VulkanGraphicsPipeline::initialize( VulkanGraphicsPipelineSettings settings )
-    -> utils::Result< void >
+auto VulkanGraphicsPipeline::create(
+    VulkanGpu const&               gpu,
+    RenderPass const&              render_pass,
+    VulkanGraphicsPipelineSettings settings
+) -> utils::Result< VulkanGraphicsPipeline >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( gpu_.is_initialized( ) );
-    LTB_CHECK_VALID( render_pass_.is_initialized( ) );
-
     LTB_CHECK_VALID( !settings.shader_modules.empty( ) );
     LTB_CHECK_VALID( settings.descriptor_set_count > 0U );
 
+    auto const& device = gpu.device( );
+
+    auto shader_modules = std::vector< ShaderModule >{ };
+    shader_modules.reserve( settings.shader_modules.size( ) );
     for ( auto& shader_module_settings : settings.shader_modules )
     {
-        LTB_CHECK( shader_modules_.emplace_back( gpu_.device( ) )
-                       .initialize( std::move( shader_module_settings ) ) );
+        LTB_CHECK(
+            auto shader_module,
+            ShaderModule::create( device, std::move( shader_module_settings ) )
+        );
+        shader_modules.push_back( std::move( shader_module ) );
     }
 
-    descriptor_set_layouts_.reserve( settings.uniform_binding_sets.size( ) );
-    descriptor_sets_.reserve( settings.uniform_binding_sets.size( ) );
-
+    auto descriptor_set_layouts = std::vector< DescriptorSetLayout >{ };
+    auto descriptor_sets        = std::vector< DescriptorSets >{ };
+    descriptor_set_layouts.reserve( settings.uniform_binding_sets.size( ) );
+    descriptor_sets.reserve( settings.uniform_binding_sets.size( ) );
     for ( auto& bindings : settings.uniform_binding_sets )
     {
-        LTB_CHECK( descriptor_set_layouts_.emplace_back( gpu_.device( ) )
-                       .initialize( {
-                           .bindings = std::move( bindings ),
-                       } ) );
-
-        LTB_CHECK( descriptor_sets_.emplace_back( gpu_.device( ), gpu_.descriptor_pool( ) )
-                       .initialize( {
-                           .layouts = {
-                               settings.descriptor_set_count,
-                               descriptor_set_layouts_.back( ).get( ),
-                           },
-                       } ) );
+        LTB_CHECK(
+            auto layout,
+            DescriptorSetLayout::create( device, { .bindings = std::move( bindings ) } )
+        );
+        LTB_CHECK(
+            auto sets,
+            DescriptorSets::create(
+                device,
+                gpu.descriptor_pool( ),
+                { .layouts = { settings.descriptor_set_count, layout.get( ) } }
+            )
+        );
+        descriptor_set_layouts.push_back( std::move( layout ) );
+        descriptor_sets.push_back( std::move( sets ) );
     }
 
-    auto descriptor_set_layouts = descriptor_set_layouts_ | std::views::transform( Get{ } )
-                                | std::ranges::to< std::vector >( );
+    LTB_CHECK(
+        auto pipeline_layout,
+        PipelineLayout::create(
+            device,
+            {
+                .descriptor_set_layouts = descriptor_set_layouts | std::views::transform( Get{ } )
+                                        | std::ranges::to< std::vector >( ),
+                .push_constant_ranges   = std::move( settings.uniform_push_constants ),
+            }
+        )
+    );
 
-    LTB_CHECK( pipeline_layout_.initialize( {
-        .descriptor_set_layouts = std::move( descriptor_set_layouts ),
-        .push_constant_ranges   = std::move( settings.uniform_push_constants ),
-    } ) );
+    LTB_CHECK(
+        auto pipeline,
+        GraphicsPipeline::create(
+            device,
+            render_pass,
+            shader_modules,
+            pipeline_layout,
+            std::move( settings.pipeline )
+        )
+    );
 
-    LTB_CHECK( pipeline_.initialize( std::move( settings.pipeline ) ) );
-
-    initialized_ = true;
-
-    return utils::success( );
+    return VulkanGraphicsPipeline{
+        std::move( shader_modules ),
+        std::move( descriptor_set_layouts ),
+        std::move( descriptor_sets ),
+        std::move( pipeline_layout ),
+        std::move( pipeline ),
+    };
 }
 
 auto VulkanGraphicsPipeline::bind( vk::CommandBuffer const& command_buffer ) -> void
@@ -106,11 +143,6 @@ auto VulkanGraphicsPipeline::bind_descriptor_sets( FrameInfo const& frame ) -> u
     }
 
     return utils::success( );
-}
-
-auto VulkanGraphicsPipeline::is_initialized( ) const -> bool
-{
-    return initialized_;
 }
 
 auto VulkanGraphicsPipeline::shader_modules( ) const -> std::vector< ShaderModule > const&

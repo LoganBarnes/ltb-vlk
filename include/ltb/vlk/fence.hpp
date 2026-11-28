@@ -19,23 +19,18 @@ struct FenceSettings
 class Fence
 {
 public:
-    explicit( false ) Fence( Device& device );
-
-    auto initialize( ) -> utils::Result< void >;
-    auto initialize( FenceSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create( Device const& device, FenceSettings settings = { } )
+        -> utils::Result< Fence >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::Fence const&;
     auto get( ) -> vk::Fence&;
 
 private:
-    Device& device_;
+    Fence( FenceSettings settings, vk::UniqueFence fence );
 
-    FenceSettings   settings_ = { };
-    vk::UniqueFence fence_    = { };
+    FenceSettings   settings_;
+    vk::UniqueFence fence_;
 };
 
 } // namespace ltb::vlk

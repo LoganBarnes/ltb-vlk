@@ -13,49 +13,64 @@
 namespace ltb::vlk::objs
 {
 
-VulkanComputePipeline::VulkanComputePipeline( VulkanGpu& gpu )
-    : gpu_( gpu )
+VulkanComputePipeline::VulkanComputePipeline(
+    ShaderModule        shader_module,
+    DescriptorSetLayout descriptor_set_layout,
+    DescriptorSets      descriptor_sets,
+    PipelineLayout      pipeline_layout,
+    ComputePipeline     pipeline
+)
+    : shader_module_( std::move( shader_module ) )
+    , descriptor_set_layout_( std::move( descriptor_set_layout ) )
+    , descriptor_sets_( std::move( descriptor_sets ) )
+    , pipeline_layout_( std::move( pipeline_layout ) )
+    , pipeline_( std::move( pipeline ) )
 {
 }
 
-auto VulkanComputePipeline::initialize( VulkanComputePipelineSettings settings )
-    -> utils::Result< void >
+auto VulkanComputePipeline::create( VulkanGpu const& gpu, VulkanComputePipelineSettings settings )
+    -> utils::Result< VulkanComputePipeline >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( gpu_.is_initialized( ) );
     LTB_CHECK_VALID( settings.descriptor_set_count > 0U );
 
-    LTB_CHECK( shader_module_.initialize( std::move( settings.shader_module ) ) );
+    auto const& device = gpu.device( );
 
-    LTB_CHECK( descriptor_set_layout_.initialize( {
-        .bindings = std::move( settings.uniform_bindings ),
-    } ) );
+    LTB_CHECK(
+        auto shader_module,
+        ShaderModule::create( device, std::move( settings.shader_module ) )
+    );
+    LTB_CHECK(
+        auto descriptor_set_layout,
+        DescriptorSetLayout::
+            create( device, { .bindings = std::move( settings.uniform_bindings ) } )
+    );
+    LTB_CHECK(
+        auto descriptor_sets,
+        DescriptorSets::create(
+            device,
+            gpu.descriptor_pool( ),
+            { .layouts = { settings.descriptor_set_count, descriptor_set_layout.get( ) } }
+        )
+    );
+    LTB_CHECK(
+        auto pipeline_layout,
+        PipelineLayout::create(
+            device,
+            {
+                .descriptor_set_layouts = { descriptor_set_layout.get( ) },
+                .push_constant_ranges   = std::move( settings.uniform_push_constants ),
+            }
+        )
+    );
+    LTB_CHECK( auto pipeline, ComputePipeline::create( device, shader_module, pipeline_layout ) );
 
-    LTB_CHECK( descriptor_sets_.initialize( {
-        .layouts = {
-            settings.descriptor_set_count,
-            descriptor_set_layout_.get( ),
-        },
-    } ) );
-
-    LTB_CHECK( pipeline_layout_.initialize( {
-        .descriptor_set_layouts = { descriptor_set_layout_.get( ) },
-        .push_constant_ranges   = std::move( settings.uniform_push_constants ),
-    } ) );
-
-    LTB_CHECK( pipeline_.initialize( ) );
-
-    initialized_ = true;
-
-    return utils::success( );
-}
-
-auto VulkanComputePipeline::is_initialized( ) const -> bool
-{
-    return initialized_;
+    return VulkanComputePipeline{
+        std::move( shader_module ),
+        std::move( descriptor_set_layout ),
+        std::move( descriptor_sets ),
+        std::move( pipeline_layout ),
+        std::move( pipeline ),
+    };
 }
 
 auto VulkanComputePipeline::bind( vk::CommandBuffer const& command_buffer ) -> void

@@ -13,18 +13,19 @@
 namespace ltb::vlk
 {
 
-Image::Image( Device& device )
-    : device_( device )
+Image::Image(
+    ImageSettings          settings,
+    vk::UniqueImage        image,
+    vk::MemoryRequirements memory_requirements
+)
+    : settings_( std::move( settings ) )
+    , image_( std::move( image ) )
+    , memory_requirements_( std::move( memory_requirements ) )
 {
 }
 
-auto Image::initialize( ImageSettings settings ) -> utils::Result< void >
+auto Image::create( Device const& device, ImageSettings settings ) -> utils::Result< Image >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
     LTB_CHECK_VALID(
         ( vk::SharingMode::eConcurrent != settings.sharing_mode )
             || ( settings.queue_family_indices.size( ) > 1U ),
@@ -58,21 +59,16 @@ auto Image::initialize( ImageSettings settings ) -> utils::Result< void >
         image_info.setPNext( &external_memory_info );
     }
 
-    VK_CHECK( auto image, device_.get( ).createImageUnique( image_info ) );
+    VK_CHECK( auto image, device.get( ).createImageUnique( image_info ) );
     spdlog::debug( "vk::createImageUnique()" );
 
-    auto const memory_requirements = device_.get( ).getImageMemoryRequirements( image.get( ) );
+    auto const memory_requirements = device.get( ).getImageMemoryRequirements( image.get( ) );
 
-    settings_            = std::move( settings );
-    image_               = std::move( image );
-    memory_requirements_ = memory_requirements;
-
-    return utils::success( );
-}
-
-auto Image::is_initialized( ) const -> bool
-{
-    return nullptr != image_.get( );
+    return Image{
+        std::move( settings ),
+        std::move( image ),
+        memory_requirements,
+    };
 }
 
 auto Image::get( ) const -> vk::Image const&
@@ -83,13 +79,6 @@ auto Image::get( ) const -> vk::Image const&
 auto Image::get( ) -> vk::Image&
 {
     return image_.get( );
-}
-
-auto Image::reset( ) -> void
-{
-    memory_requirements_ = vk::MemoryRequirements{ };
-    image_               = { };
-    settings_            = { };
 }
 
 auto Image::settings( ) const -> ImageSettings const&

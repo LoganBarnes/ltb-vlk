@@ -19,24 +19,21 @@ struct CommandBufferSettings
 class CommandBuffer
 {
 public:
-    CommandBuffer( Device& device, CommandPool& command_pool );
-
-    auto initialize( ) -> utils::Result< void >;
-    auto initialize( CommandBufferSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create(
+        Device const&         device,
+        CommandPool const&    command_pool,
+        CommandBufferSettings settings = { }
+    ) -> utils::Result< CommandBuffer >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::CommandBuffer const&;
     auto get( ) -> vk::CommandBuffer&;
 
 private:
-    Device&      device_;
-    CommandPool& command_pool_;
+    CommandBuffer( CommandBufferSettings settings, vk::UniqueCommandBuffer command_buffer );
 
-    CommandBufferSettings   settings_       = { };
-    vk::UniqueCommandBuffer command_buffer_ = { };
+    CommandBufferSettings   settings_;
+    vk::UniqueCommandBuffer command_buffer_;
 };
 
 } // namespace ltb::vlk

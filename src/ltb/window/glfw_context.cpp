@@ -19,13 +19,13 @@ auto default_glfw_error_callback( int32_t const error, char const* const descrip
 
 } // namespace
 
-auto GlfwContext::initialize( ) -> utils::Result< void >
+GlfwContext::GlfwContext( GlfwHandle glfw )
+    : glfw_( std::move( glfw ) )
 {
-    if ( is_initialized( ) )
-    {
-        return utils::success( );
-    }
+}
 
+auto GlfwContext::create( ) -> utils::Result< GlfwContext >
+{
     // Set the error callback before any GLFW calls to log when things go wrong.
     // The previous callback is ignored because it doesn't need to be restored.
     utils::ignore( ::glfwSetErrorCallback( default_glfw_error_callback ) );
@@ -38,36 +38,16 @@ auto GlfwContext::initialize( ) -> utils::Result< void >
     }
     spdlog::debug( "::glfwInit()" );
 
-    // No more errors can occur, so the resources can be moved.
-    glfw_ = std::move( glfw );
-
-    return utils::success( );
-}
-
-auto GlfwContext::is_initialized( ) const -> bool
-{
-    return nullptr != glfw_;
+    return GlfwContext{ std::move( glfw ) };
 }
 
 auto GlfwContext::poll_events( ) const -> void
 {
-    if ( !is_initialized( ) )
-    {
-        spdlog::warn( "GlfwContext::poll_events(): not initialized" );
-        return;
-    }
-
     ::glfwPollEvents( );
 }
 
 auto GlfwContext::wait_for_events( ) const -> void
 {
-    if ( !is_initialized( ) )
-    {
-        spdlog::warn( "GlfwContext::wait_for_events(): not initialized" );
-        return;
-    }
-
     ::glfwWaitEvents( );
 }
 

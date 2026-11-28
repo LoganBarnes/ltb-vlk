@@ -39,52 +39,69 @@ auto color_subresource_range( ) -> vk::ImageSubresourceRange
 
 } // namespace
 
-ShareProducer::ImageSlot::ImageSlot( vlk::Device& device, vlk::RenderPass& render_pass )
-    : shared( device )
-    , view( device )
-    , framebuffer( device, render_pass )
-{
-}
-
-ShareProducer::ShareProducer( ProducerSettings settings )
+ShareProducer::ShareProducer(
+    ProducerSettings                  settings,
+    vlk::objs::VulkanGpu              gpu,
+    vlk::RenderPass                   render_pass,
+    vlk::objs::VulkanGraphicsPipeline pipeline,
+    std::vector< ImageSlot >          slots,
+    vlk::CommandPool                  command_pool,
+    vlk::CommandBuffer                command_buffer,
+    vlk::Fence                        render_fence,
+    ipc::Channel                      display
+)
     : settings_( std::move( settings ) )
+    , gpu_( std::move( gpu ) )
+    , graphics_queue_( gpu_.device( ).queues( ).at( vlk::QueueType::Graphics ) )
+    , queue_family_( gpu_.physical_device( ).queue_families( ).at( vlk::QueueType::Graphics ) )
+    , render_pass_( std::move( render_pass ) )
+    , pipeline_( std::move( pipeline ) )
+    , slots_( std::move( slots ) )
+    , command_pool_( std::move( command_pool ) )
+    , command_buffer_( std::move( command_buffer ) )
+    , render_fence_( std::move( render_fence ) )
+    , display_( std::move( display ) )
 {
 }
 
-auto ShareProducer::initialize( ) -> utils::Result< exec::UpdateLoopStatus >
+auto ShareProducer::create( ProducerSettings settings ) -> utils::Result< ShareProducer >
 {
-    if ( this->is_initialized( ) )
-    {
-        return exec::UpdateLoopStatus{ };
-    }
-
     // Headless: no surface or swapchain, but the images' memory must be shareable.
-    LTB_CHECK( gpu_.initialize( {
-        .device = { .extensions = vlk::shared_image_device_extensions( ) },
-    } ) );
+    LTB_CHECK(
+        auto gpu,
+        vlk::objs::VulkanGpu::create( {
+            .device = { .extensions = vlk::shared_image_device_extensions( ) },
+        } )
+    );
     spdlog::info(
         "Rendering on {}",
-        std::string( gpu_.physical_device( ).properties( ).deviceName.data( ) )
+        std::string( gpu.physical_device( ).properties( ).deviceName.data( ) )
     );
 
-    LTB_CHECK_VALID( gpu_.device( ).queues( ).contains( vlk::QueueType::Graphics ) );
-    graphics_queue_ = gpu_.device( ).queues( ).at( vlk::QueueType::Graphics );
-    queue_family_   = gpu_.physical_device( ).queue_families( ).at( vlk::QueueType::Graphics );
+    // The constructor looks this queue up.
+    LTB_CHECK_VALID( gpu.device( ).queues( ).contains( vlk::QueueType::Graphics ) );
 
-    LTB_CHECK( this->initialize_graphics( ) );
-    LTB_CHECK( this->initialize_slots( ) );
-    LTB_CHECK( this->connect_to_display( ) );
+    LTB_CHECK( auto render_pass, create_render_pass( gpu ) );
+    LTB_CHECK( auto pipeline, create_pipeline( gpu, render_pass ) );
+    LTB_CHECK( auto slots, create_slots( gpu, render_pass, settings.extent ) );
 
-    start_time_      = Clock::now( );
-    next_frame_time_ = start_time_;
-    initialized_     = true;
+    LTB_CHECK( auto command_pool, vlk::CommandPool::create( gpu.device( ) ) );
+    LTB_CHECK( auto command_buffer, vlk::CommandBuffer::create( gpu.device( ), command_pool ) );
+    LTB_CHECK( auto render_fence, vlk::Fence::create( gpu.device( ), { .flags = { } } ) );
 
-    return exec::UpdateLoopStatus{ };
-}
+    LTB_CHECK( auto display, connect_to_display( settings, gpu, slots ) );
 
-auto ShareProducer::is_initialized( ) const -> bool
-{
-    return initialized_;
+    return ShareProducer{
+        std::move( settings ),
+        std::move( gpu ),
+        std::move( render_pass ),
+        std::move( pipeline ),
+        std::move( slots ),
+        std::move( command_pool ),
+        std::move( command_buffer ),
+        std::move( render_fence ),
+        std::move( display ),
+    };
 }
 
 auto ShareProducer::fixed_step_update( exec::UpdateLoopStatus const& status )
@@ -166,29 +183,34 @@ auto ShareProducer::on_resize( glm::ivec2 const size ) -> utils::Result< void >
 
 auto ShareProducer::clean_up( ) -> utils::Result< void >
 {
-    if ( gpu_.device( ).is_initialized( ) )
-    {
-        VK_CHECK( gpu_.device( ).get( ).waitIdle( ) );
-    }
+    VK_CHECK( gpu_.device( ).get( ).waitIdle( ) );
     if ( failure_.has_value( ) )
     {
-        return tl::make_unexpected( failure_.value( ) );
+        return std::unexpected( failure_.value( ) );
     }
     return utils::success( );
 }
 
-auto ShareProducer::initialize_graphics( ) -> utils::Result< void >
+auto ShareProducer::create_render_pass( vlk::objs::VulkanGpu const& gpu )
+    -> utils::Result< vlk::RenderPass >
 {
     // One color attachment, left in `shared_image_layout` for the hand-off to the display.
     auto render_pass_settings = vlk::render_pass_settings_2d( shared_image_format );
     render_pass_settings.attachments.front( ).setFinalLayout( shared_image_layout );
-    LTB_CHECK( render_pass_.initialize( std::move( render_pass_settings ) ) );
 
+    return vlk::RenderPass::create( gpu.device( ), std::move( render_pass_settings ) );
+}
+
+auto ShareProducer::create_pipeline(
+    vlk::objs::VulkanGpu const& gpu,
+    vlk::RenderPass const&      render_pass
+) -> utils::Result< vlk::objs::VulkanGraphicsPipeline >
+{
     auto pipeline_settings = vlk::GraphicsPipelineSettings{ };
     pipeline_settings.rasterizer.setCullMode( vk::CullModeFlagBits::eNone );
     pipeline_settings.depth_stencil = std::nullopt;
 
-    LTB_CHECK( pipeline_.initialize( {
+    return vlk::objs::VulkanGraphicsPipeline::create( gpu, render_pass, {
         .shader_modules = {
             {
                 .spirv_file = vlk::config::spirv_dir_path( ) / "share" / "fullscreen.vert.spv",
@@ -206,53 +228,66 @@ auto ShareProducer::initialize_graphics( ) -> utils::Result< void >
                 .setSize( sizeof( PatternParams ) ),
         },
         .pipeline = std::move( pipeline_settings ),
-    } ) );
-
-    LTB_CHECK( command_pool_.initialize( ) );
-    LTB_CHECK( command_buffer_.initialize( ) );
-    LTB_CHECK( render_fence_.initialize( { .flags = { } } ) );
-
-    return utils::success( );
+    } );
 }
 
-auto ShareProducer::initialize_slots( ) -> utils::Result< void >
+auto ShareProducer::create_slots(
+    vlk::objs::VulkanGpu const& gpu,
+    vlk::RenderPass const&      render_pass,
+    vk::Extent2D const          extent
+) -> utils::Result< std::vector< ImageSlot > >
 {
+    auto slots = std::vector< ImageSlot >{ };
+    slots.reserve( image_slot_count );
+
     for ( auto i = 0U; i < image_slot_count; ++i )
     {
-        auto& slot = slots_.emplace_back( gpu_.device( ), render_pass_ );
-
-        LTB_CHECK( slot.shared.create( shared_image_settings( settings_.extent ) ) );
-
-        LTB_CHECK( slot.view.initialize( {
-            .image  = slot.shared.image( ).get( ),
-            .format = shared_image_format,
-        } ) );
-        LTB_CHECK( slot.framebuffer.initialize( {
-            .attachments = { slot.view.get( ) },
-            .extent      = settings_.extent,
-        } ) );
+        LTB_CHECK(
+            auto shared,
+            vlk::SharedImage::create( gpu.device( ), shared_image_settings( extent ) )
+        );
+        LTB_CHECK(
+            auto view,
+            vlk::ImageView::create(
+                gpu.device( ),
+                { .image = shared.image( ).get( ), .format = shared_image_format }
+            )
+        );
+        LTB_CHECK(
+            auto framebuffer,
+            vlk::Framebuffer::create(
+                gpu.device( ),
+                render_pass,
+                { .attachments = { view.get( ) }, .extent = extent }
+            )
+        );
+        slots.emplace_back( std::move( shared ), std::move( view ), std::move( framebuffer ) );
     }
 
-    return utils::success( );
+    return slots;
 }
 
-auto ShareProducer::connect_to_display( ) -> utils::Result< void >
+auto ShareProducer::connect_to_display(
+    ProducerSettings const&         settings,
+    vlk::objs::VulkanGpu const&     gpu,
+    std::vector< ImageSlot > const& slots
+) -> utils::Result< ipc::Channel >
 {
-    auto channel = ipc::Channel::connect( settings_.display_address );
+    auto channel = ipc::Channel::connect( settings.display_address );
     if ( !channel )
     {
         return LTB_MAKE_UNEXPECTED_ERROR(
             "Couldn't connect to a display at '{}'. Start one first with --display.\n{}",
-            settings_.display_address,
+            settings.display_address,
             channel.error( ).error_message( )
         );
     }
-    display_ = std::move( channel.value( ) );
+    auto display = std::move( channel.value( ) );
 
     // A new handle for each slot's memory. They're closed once sent; the display gets its
     // own copies.
     auto handles = std::vector< ipc::NativeHandle >{ };
-    for ( auto const& slot : slots_ )
+    for ( auto const& slot : slots )
     {
         LTB_CHECK( auto handle, slot.shared.export_handle( ) );
         handles.push_back( std::move( handle ) );
@@ -260,11 +295,11 @@ auto ShareProducer::connect_to_display( ) -> utils::Result< void >
 
     LTB_CHECK(
         auto const hello_status,
-        display_.send_value(
+        display.send_value(
             HelloMessage{
-                .slot_count = static_cast< uint32 >( slots_.size( ) ),
-                .image      = slots_.front( ).shared.info( ),
-                .device     = gpu_.physical_device( ).identity( ),
+                .slot_count = static_cast< uint32 >( slots.size( ) ),
+                .image      = slots.front( ).shared.info( ),
+                .device     = gpu.physical_device( ).identity( ),
                 .process_id = current_process_id( ),
             },
             handles
@@ -275,8 +310,8 @@ auto ShareProducer::connect_to_display( ) -> utils::Result< void >
         "the display closed the connection before it could be set up"
     );
 
-    spdlog::info( "Sharing output with the display at '{}'", settings_.display_address );
-    return utils::success( );
+    spdlog::info( "Sharing output with the display at '{}'", settings.display_address );
+    return display;
 }
 
 auto ShareProducer::receive_messages( ) -> utils::Result< bool >

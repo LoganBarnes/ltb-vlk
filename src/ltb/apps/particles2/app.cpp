@@ -33,31 +33,127 @@ struct ComputeUniforms
 
 } // namespace
 
-Particles2App::Particles2App( window::GlfwContext& glfw_context, window::GlfwWindow& glfw_window )
-    : glfw_context_( glfw_context )
-    , glfw_window_( glfw_window )
+Particles2App::Particles2App(
+    vlk::objs::VulkanGpu              gpu,
+    vk::Queue const                   graphics_and_compute_queue,
+    vk::Queue const                   present_queue,
+    vlk::objs::VulkanPresentation     presentation,
+    gui::ImguiGlfwVulkanSetup         imgui,
+    vlk::objs::VulkanComputePipeline  compute,
+    vlk::objs::VulkanCommandAndSync   compute_cmd_and_sync,
+    vlk::objs::VulkanBuffer           gpu_particles,
+    vlk::objs::VulkanBuffer           compute_ubo,
+    vlk::objs::VulkanGraphicsPipeline graphics,
+    vlk::objs::VulkanCommandAndSync   graphics_cmd_and_sync,
+    vlk::objs::VulkanBuffer           camera_ubo
+)
+    : gpu_( std::move( gpu ) )
+    , graphics_and_compute_queue_( graphics_and_compute_queue )
+    , present_queue_( present_queue )
+    , presentation_( std::move( presentation ) )
+    , imgui_( std::move( imgui ) )
+    , compute_( std::move( compute ) )
+    , compute_cmd_and_sync_( std::move( compute_cmd_and_sync ) )
+    , gpu_particles_( std::move( gpu_particles ) )
+    , compute_ubo_( std::move( compute_ubo ) )
+    , graphics_( std::move( graphics ) )
+    , graphics_cmd_and_sync_( std::move( graphics_cmd_and_sync ) )
+    , camera_ubo_( std::move( camera_ubo ) )
 {
+    camera_.set_width( 10.0F );
 }
 
-auto Particles2App::initialize( ) -> utils::Result< exec::UpdateLoopStatus >
+auto Particles2App::create( window::GlfwWindow const& window ) -> utils::Result< Particles2App >
 {
-    if ( this->is_initialized( ) )
-    {
-        return exec::UpdateLoopStatus{ };
-    }
-    LTB_CHECK_VALID( glfw_context_.is_initialized( ) );
-    LTB_CHECK_VALID( glfw_window_.is_initialized( ) );
+    LTB_CHECK( auto gpu, vlk::objs::VulkanGpu::create( window ) );
 
-    LTB_CHECK( this->initialize_gpu_presentation( )
-                   .and_then( &Particles2App::initialize_compute_pipeline )
-                   .and_then( &Particles2App::initialize_compute_uniforms )
-                   .and_then( &Particles2App::initialize_particles )
-                   .and_then( &Particles2App::initialize_display_pipeline )
-                   .and_then( &Particles2App::initialize_camera ) );
+    auto const& queues = gpu.device( ).queues( );
+    LTB_CHECK_VALID( queues.contains( vlk::QueueType::Graphics ) );
+    LTB_CHECK_VALID( queues.contains( vlk::QueueType::Compute ) );
+    LTB_CHECK_VALID( queues.contains( vlk::QueueType::Surface ) );
+    auto const graphics_and_compute_queue = queues.at( vlk::QueueType::Graphics );
+    auto const present_queue              = queues.at( vlk::QueueType::Surface );
+    LTB_CHECK_VALID( graphics_and_compute_queue == queues.at( vlk::QueueType::Compute ) );
 
-    camera_.set_width( 10.0F );
+    LTB_CHECK( auto presentation, create_presentation( gpu ) );
+    LTB_CHECK( auto imgui, gui::ImguiGlfwVulkanSetup::create( window, gpu, presentation ) );
 
-    // Pre-record compute command buffers instead of doing it on each frame.
+    LTB_CHECK( auto compute, create_compute_pipeline( gpu ) );
+    LTB_CHECK(
+        auto compute_cmd_and_sync,
+        vlk::objs::VulkanCommandAndSync::create(
+            gpu,
+            {
+                .frame_count  = exec::max_frames_in_flight,
+                .image_count  = 0U,
+                .command_pool = { .queue_type = vlk::QueueType::Compute },
+            }
+        )
+    );
+
+    constexpr auto compute_uniforms_binding = 2U;
+    LTB_CHECK(
+        auto compute_ubo,
+        create_uniform_buffer(
+            gpu,
+            sizeof( ComputeUniforms ),
+            compute.descriptor_sets( ).get( ),
+            compute_uniforms_binding
+        )
+    );
+
+    LTB_CHECK(
+        auto gpu_particles,
+        create_particles( gpu, compute_cmd_and_sync.command_pool( ), graphics_and_compute_queue )
+    );
+    LTB_CHECK( bind_particles( gpu, compute, gpu_particles ) );
+
+    LTB_CHECK( auto graphics, create_display_pipeline( gpu, presentation ) );
+    LTB_CHECK(
+        auto graphics_cmd_and_sync,
+        vlk::objs::VulkanCommandAndSync::create(
+            gpu,
+            {
+                .frame_count = exec::max_frames_in_flight,
+                .image_count = static_cast< uint32 >( presentation.swapchain( ).images( ).size( ) ),
+                .command_pool = { .queue_type = vlk::QueueType::Graphics },
+            }
+        )
+    );
+
+    LTB_CHECK_VALID( 1UZ == graphics.descriptor_sets( ).size( ) );
+    constexpr auto camera_binding = 0U;
+    LTB_CHECK(
+        auto camera_ubo,
+        create_uniform_buffer(
+            gpu,
+            sizeof( cam::SimpleCameraRenderParams ),
+            graphics.descriptor_sets( ).front( ).get( ),
+            camera_binding
+        )
+    );
+
+    auto app = Particles2App{
+        std::move( gpu ),
+        graphics_and_compute_queue,
+        present_queue,
+        std::move( presentation ),
+        std::move( imgui ),
+        std::move( compute ),
+        std::move( compute_cmd_and_sync ),
+        std::move( gpu_particles ),
+        std::move( compute_ubo ),
+        std::move( graphics ),
+        std::move( graphics_cmd_and_sync ),
+        std::move( camera_ubo ),
+    };
+    LTB_CHECK( app.record_all_compute_commands( ) );
+
+    return app;
+}
+
+auto Particles2App::record_all_compute_commands( ) -> utils::Result< void >
+{
     for ( auto frame_index = 0U; frame_index < exec::max_frames_in_flight; ++frame_index )
     {
         LTB_CHECK(
@@ -77,14 +173,7 @@ auto Particles2App::initialize( ) -> utils::Result< exec::UpdateLoopStatus >
         } ) );
     }
 
-    initialized_ = true;
-
-    return exec::UpdateLoopStatus{ };
-}
-
-auto Particles2App::is_initialized( ) const -> bool
-{
-    return initialized_;
+    return utils::success( );
 }
 
 auto Particles2App::fixed_step_update( exec::UpdateLoopStatus const& status )
@@ -115,7 +204,7 @@ auto Particles2App::fixed_step_update( exec::UpdateLoopStatus const& status )
 
 auto Particles2App::frame_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests
 {
-    imgui_.new_frame( );
+    imgui_.new_frame( presentation_ );
     this->configure_gui( );
 
     if ( auto result = this->render( ); !result )
@@ -161,10 +250,13 @@ auto Particles2App::on_resize( glm::ivec2 const size ) -> utils::Result< void >
 auto Particles2App::rebuild_presentation( vlk::objs::Rebuild const rebuild )
     -> utils::Result< void >
 {
-    LTB_CHECK( presentation_.rebuild( {
-        .rebuild   = rebuild,
-        .swapchain = presentation_.swapchain( ).settings( ),
-    } ) );
+    LTB_CHECK( presentation_.rebuild(
+        gpu_,
+        {
+            .rebuild   = rebuild,
+            .swapchain = presentation_.swapchain( ).settings( ),
+        }
+    ) );
 
     // Match the camera to the (possibly clamped) swapchain size.
     auto const extent = presentation_.swapchain( ).settings( ).extent;
@@ -181,22 +273,9 @@ auto Particles2App::clean_up( ) -> utils::Result< void >
     return utils::success( );
 }
 
-auto Particles2App::initialize_gpu_presentation( ) -> utils::Result< Particles2App* >
+auto Particles2App::create_presentation( vlk::objs::VulkanGpu const& gpu )
+    -> utils::Result< vlk::objs::VulkanPresentation >
 {
-    LTB_CHECK( gpu_.initialize( { } ) );
-
-    LTB_CHECK_VALID( gpu_.device( ).queues( ).contains( vlk::QueueType::Graphics ) );
-    auto const& graphics_queue = gpu_.device( ).queues( ).at( vlk::QueueType::Graphics );
-
-    LTB_CHECK_VALID( gpu_.device( ).queues( ).contains( vlk::QueueType::Compute ) );
-    auto const& compute_queue = gpu_.device( ).queues( ).at( vlk::QueueType::Compute );
-
-    LTB_CHECK_VALID( graphics_queue == compute_queue );
-    graphics_and_compute_queue_ = graphics_queue;
-
-    LTB_CHECK_VALID( gpu_.device( ).queues( ).contains( vlk::QueueType::Surface ) );
-    present_queue_ = gpu_.device( ).queues( ).at( vlk::QueueType::Surface );
-
     auto swapchain_settings = vlk::SwapchainSettings{
         .preferred_present_modes = {
             vk::PresentModeKHR::eImmediate,
@@ -206,20 +285,20 @@ auto Particles2App::initialize_gpu_presentation( ) -> utils::Result< Particles2A
     };
     auto render_pass_settings = vlk::render_pass_settings_3d(
         vk::Format::eUndefined,
-        gpu_.physical_device( ).depth_image_format( )
+        gpu.physical_device( ).depth_image_format( )
     );
 
-    LTB_CHECK( presentation_.initialize( {
-        .swapchain   = std::move( swapchain_settings ),
-        .render_pass = std::move( render_pass_settings ),
-    } ) );
-
-    LTB_CHECK( imgui_.initialize( ) );
-
-    return this;
+    return vlk::objs::VulkanPresentation::create(
+        gpu,
+        {
+            .swapchain   = std::move( swapchain_settings ),
+            .render_pass = std::move( render_pass_settings ),
+        }
+    );
 }
 
-auto Particles2App::initialize_compute_pipeline( ) -> utils::Result< Particles2App* >
+auto Particles2App::create_compute_pipeline( vlk::objs::VulkanGpu const& gpu )
+    -> utils::Result< vlk::objs::VulkanComputePipeline >
 {
     auto shader_module = vlk::ShaderModuleSettings{
         .spirv_file = vlk::config::spirv_dir_path( ) / "particles2.comp.spv",
@@ -244,78 +323,80 @@ auto Particles2App::initialize_compute_pipeline( ) -> utils::Result< Particles2A
             .setStageFlags( vk::ShaderStageFlagBits::eCompute ),
     };
 
-    LTB_CHECK( compute_.initialize( {
-        .shader_module        = std::move( shader_module ),
-        .descriptor_set_count = exec::max_frames_in_flight,
-        .uniform_bindings     = std::move( uniform_bindings ),
-    } ) );
-
-    LTB_CHECK( compute_cmd_and_sync_.initialize( {
-        .frame_count  = exec::max_frames_in_flight,
-        .image_count  = 0UZ,
-        .command_pool = {
-            .queue_type = vlk::QueueType::Compute,
-        },
-    } ) );
-
-    return this;
+    return vlk::objs::VulkanComputePipeline::create(
+        gpu,
+        {
+            .shader_module        = std::move( shader_module ),
+            .descriptor_set_count = exec::max_frames_in_flight,
+            .uniform_bindings     = std::move( uniform_bindings ),
+        }
+    );
 }
 
-auto Particles2App::initialize_compute_uniforms( ) -> utils::Result< Particles2App* >
+auto Particles2App::create_uniform_buffer(
+    vlk::objs::VulkanGpu const&             gpu,
+    vk::DeviceSize const                    size,
+    std::vector< vk::DescriptorSet > const& descriptor_sets,
+    uint32 const                            binding
+) -> utils::Result< vlk::objs::VulkanBuffer >
 {
+    // Each frame's range is bound with its own descriptor offset, which must be aligned.
     auto const ubo_alignment
-        = gpu_.physical_device( ).properties( ).limits.minUniformBufferOffsetAlignment;
+        = gpu.physical_device( ).properties( ).limits.minUniformBufferOffsetAlignment;
 
-    auto unform_buffer_layout = vlk::MemoryLayout{ };
-    append_memory_size_n(
-        unform_buffer_layout,
-        { sizeof( ComputeUniforms ), ubo_alignment },
+    auto uniform_buffer_layout = vlk::MemoryLayout{ };
+    vlk::append_memory_size_n(
+        uniform_buffer_layout,
+        { size, ubo_alignment },
         exec::max_frames_in_flight
     );
 
-    LTB_CHECK( compute_ubo_.initialize( {
-        .layout       = std::move( unform_buffer_layout ),
-        .buffer_usage = vk::BufferUsageFlagBits::eUniformBuffer,
-        .memory_properties
-        = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent,
-        .store_mapped_value = true,
-    } ) );
+    LTB_CHECK(
+        auto uniform_buffer,
+        vlk::objs::VulkanBuffer::create(
+            gpu,
+            {
+                .layout             = std::move( uniform_buffer_layout ),
+                .buffer_usage       = vk::BufferUsageFlagBits::eUniformBuffer,
+                .memory_properties  = vk::MemoryPropertyFlagBits::eHostVisible
+                                    | vk::MemoryPropertyFlagBits::eHostCoherent,
+                .store_mapped_value = true,
+            }
+        )
+    );
 
-    LTB_CHECK_VALID( compute_.is_initialized( ) );
-
-    auto const& compute_descriptor_sets = compute_.descriptor_sets( ).get( );
     for ( auto frame_index = 0U; frame_index < exec::max_frames_in_flight; ++frame_index )
     {
-        LTB_CHECK_VALID( frame_index < compute_ubo_.layout( ).ranges.size( ) );
-        LTB_CHECK_VALID( frame_index < compute_descriptor_sets.size( ) );
+        LTB_CHECK_VALID( frame_index < uniform_buffer.layout( ).ranges.size( ) );
+        LTB_CHECK_VALID( frame_index < descriptor_sets.size( ) );
 
-        auto const& memory_range   = compute_ubo_.layout( ).ranges[ frame_index ];
-        auto const& descriptor_set = compute_descriptor_sets[ frame_index ];
+        auto const& memory_range = uniform_buffer.layout( ).ranges[ frame_index ];
 
         auto const descriptor_buffer_info = vk::DescriptorBufferInfo{ }
-                                                .setBuffer( compute_ubo_.buffer( ).get( ) )
+                                                .setBuffer( uniform_buffer.buffer( ).get( ) )
                                                 .setOffset( memory_range.offset )
                                                 .setRange( memory_range.size );
 
         auto const descriptor_writes = std::vector{
             vk::WriteDescriptorSet{ }
-                .setDstSet( descriptor_set )
-                .setDstBinding( 2U )
+                .setDstSet( descriptor_sets[ frame_index ] )
+                .setDstBinding( binding )
                 .setDstArrayElement( 0U )
                 .setDescriptorType( vk::DescriptorType::eUniformBuffer )
                 .setBufferInfo( descriptor_buffer_info ),
         };
-
-        gpu_.device( ).get( ).updateDescriptorSets( descriptor_writes, { } );
+        gpu.device( ).get( ).updateDescriptorSets( descriptor_writes, { } );
     }
 
-    return this;
+    return uniform_buffer;
 }
 
-auto Particles2App::initialize_particles( ) -> utils::Result< Particles2App* >
+auto Particles2App::create_particles(
+    vlk::objs::VulkanGpu const& gpu,
+    vlk::CommandPool const&     command_pool,
+    vk::Queue const&            queue
+) -> utils::Result< vlk::objs::VulkanBuffer >
 {
-    LTB_CHECK_VALID( compute_.is_initialized( ) );
-
     // Initialize particles
     auto const seed      = std::random_device{ }( );
     auto       rand_gen  = std::default_random_engine{ seed };
@@ -343,82 +424,97 @@ auto Particles2App::initialize_particles( ) -> utils::Result< Particles2App* >
 
     // Each frame's range is bound with its own descriptor offset, which must be aligned.
     auto const ssbo_alignment
-        = gpu_.physical_device( ).properties( ).limits.minStorageBufferOffsetAlignment;
+        = gpu.physical_device( ).properties( ).limits.minStorageBufferOffsetAlignment;
 
-    auto gpu_particles_layout = vlk::MemoryLayout{ };
+    auto gpu_particleslayout = vlk::MemoryLayout{ };
     vlk::append_memory_size_n(
-        gpu_particles_layout,
+        gpu_particleslayout,
         { particle_buffer_size, ssbo_alignment },
         exec::max_frames_in_flight
     );
 
-    LTB_CHECK( gpu_particles_.initialize( {
-        .layout             = std::move( gpu_particles_layout ),
-        .buffer_usage       = vk::BufferUsageFlagBits::eStorageBuffer
-                            | vk::BufferUsageFlagBits::eVertexBuffer
-                            | vk::BufferUsageFlagBits::eTransferDst,
-        .memory_properties  = vk::MemoryPropertyFlagBits::eDeviceLocal,
-        .store_mapped_value = false,
-    } ) );
+    LTB_CHECK(
+        auto gpu_particles,
+        vlk::objs::VulkanBuffer::create(
+            gpu,
+            {
+                .layout             = std::move( gpu_particleslayout ),
+                .buffer_usage       = vk::BufferUsageFlagBits::eStorageBuffer
+                                    | vk::BufferUsageFlagBits::eVertexBuffer
+                                    | vk::BufferUsageFlagBits::eTransferDst,
+                .memory_properties  = vk::MemoryPropertyFlagBits::eDeviceLocal,
+                .store_mapped_value = false,
+            }
+        )
+    );
 
-    auto staging = vlk::objs::VulkanBuffer{ gpu_ };
+    LTB_CHECK(
+        auto staging,
+        vlk::objs::VulkanBuffer::create(
+            gpu,
+            {
+                .layout             = { .total_size = particle_buffer_size },
+                .buffer_usage       = vk::BufferUsageFlagBits::eTransferSrc,
+                .memory_properties  = vk::MemoryPropertyFlagBits::eHostVisible
+                                    | vk::MemoryPropertyFlagBits::eHostCoherent,
+                .store_mapped_value = false,
+            }
+        )
+    );
 
-    LTB_CHECK( staging.initialize( {
-        .layout       = { .total_size = particle_buffer_size },
-        .buffer_usage = vk::BufferUsageFlagBits::eTransferSrc,
-        .memory_properties
-        = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent,
-        .store_mapped_value = false,
-    } ) );
-
-    LTB_CHECK_VALID( particle_buffer_size <= gpu_particles_.memory( ).size( ) );
+    LTB_CHECK_VALID( particle_buffer_size <= gpu_particles.memory( ).size( ) );
     LTB_CHECK( auto* const device_data, staging.memory( ).map( ) );
     LTB_CHECK_VALID(
         std::memcpy( device_data, cpu_particles.data( ), particle_buffer_size ) == device_data
     );
     staging.memory( ).unmap( );
 
-    auto tmp_copy_command_buffer = vlk::CommandBuffer{
-        gpu_.device( ),
-        compute_cmd_and_sync_.command_pool( ),
-    };
-    LTB_CHECK( tmp_copy_command_buffer.initialize( ) );
-
-    auto const copy_ranges = gpu_particles_.layout( ).ranges
+    auto const copy_ranges = gpu_particles.layout( ).ranges
                            | std::views::transform( vlk::MakeCopyRegion{ } )
                            | std::ranges::to< std::vector >( );
 
     LTB_CHECK(
         vlk::copy_buffer(
-            tmp_copy_command_buffer.get( ),
-            graphics_and_compute_queue_,
+            gpu.device( ),
+            command_pool,
+            queue,
             staging.buffer( ),
-            gpu_particles_.buffer( ),
+            gpu_particles.buffer( ),
             copy_ranges
         )
     );
 
-    auto const& compute_descriptor_sets = compute_.descriptor_sets( ).get( );
+    return gpu_particles;
+}
+
+auto Particles2App::bind_particles(
+    vlk::objs::VulkanGpu const&             gpu,
+    vlk::objs::VulkanComputePipeline const& compute,
+    vlk::objs::VulkanBuffer const&          gpu_particles
+) -> utils::Result< void >
+{
+    auto const& compute_descriptor_sets = compute.descriptor_sets( ).get( );
+
     for ( auto frame_index = 0U; frame_index < exec::max_frames_in_flight; ++frame_index )
     {
         auto const prev_frame_index
             = ( ( frame_index + exec::max_frames_in_flight ) - 1U ) % exec::max_frames_in_flight;
 
-        LTB_CHECK_VALID( prev_frame_index < gpu_particles_.layout( ).ranges.size( ) );
-        LTB_CHECK_VALID( frame_index < gpu_particles_.layout( ).ranges.size( ) );
+        LTB_CHECK_VALID( prev_frame_index < gpu_particles.layout( ).ranges.size( ) );
+        LTB_CHECK_VALID( frame_index < gpu_particles.layout( ).ranges.size( ) );
         LTB_CHECK_VALID( frame_index < compute_descriptor_sets.size( ) );
 
-        auto const& prev_memory_range = gpu_particles_.layout( ).ranges[ prev_frame_index ];
-        auto const& curr_memory_range = gpu_particles_.layout( ).ranges[ frame_index ];
+        auto const& prev_memory_range = gpu_particles.layout( ).ranges[ prev_frame_index ];
+        auto const& curr_memory_range = gpu_particles.layout( ).ranges[ frame_index ];
         auto const& descriptor_set    = compute_descriptor_sets[ frame_index ];
 
         auto const ssbo_prev_frame_info = vk::DescriptorBufferInfo{ }
-                                              .setBuffer( gpu_particles_.buffer( ).get( ) )
+                                              .setBuffer( gpu_particles.buffer( ).get( ) )
                                               .setOffset( prev_memory_range.offset )
                                               .setRange( prev_memory_range.size );
 
         auto const ssbo_curr_frame_info = vk::DescriptorBufferInfo{ }
-                                              .setBuffer( gpu_particles_.buffer( ).get( ) )
+                                              .setBuffer( gpu_particles.buffer( ).get( ) )
                                               .setOffset( curr_memory_range.offset )
                                               .setRange( curr_memory_range.size );
 
@@ -437,13 +533,16 @@ auto Particles2App::initialize_particles( ) -> utils::Result< Particles2App* >
                 .setBufferInfo( ssbo_curr_frame_info ),
         };
 
-        gpu_.device( ).get( ).updateDescriptorSets( descriptor_writes, { } );
+        gpu.device( ).get( ).updateDescriptorSets( descriptor_writes, { } );
     }
 
-    return this;
+    return utils::success( );
 }
 
-auto Particles2App::initialize_display_pipeline( ) -> utils::Result< Particles2App* >
+auto Particles2App::create_display_pipeline(
+    vlk::objs::VulkanGpu const&          gpu,
+    vlk::objs::VulkanPresentation const& presentation
+) -> utils::Result< vlk::objs::VulkanGraphicsPipeline >
 {
     auto shader_modules = std::vector{
         vlk::ShaderModuleSettings{
@@ -484,79 +583,20 @@ auto Particles2App::initialize_display_pipeline( ) -> utils::Result< Particles2A
             .setOffset( offsetof( Particle, velocity ) ),
     };
 
-    LTB_CHECK( graphics_.initialize( {
-        .shader_modules       = std::move( shader_modules ),
-        .descriptor_set_count = exec::max_frames_in_flight,
-        .uniform_binding_sets = { std::move( uniform_bindings ) },
-
-        .pipeline = {
-            .vertex_bindings    = std::move( vertex_bindings ),
-            .vertex_attributes  = std::move( vertex_attributes ),
-            .primitive_topology = vk::PrimitiveTopology::ePointList,
-        },
-    } ) );
-
-    LTB_CHECK( graphics_cmd_and_sync_.initialize( {
-        .frame_count  = exec::max_frames_in_flight,
-        .image_count  = static_cast< uint32 >( presentation_.swapchain( ).images( ).size( ) ),
-        .command_pool = {
-            .queue_type = vlk::QueueType::Graphics,
-        },
-    } ) );
-
-    return this;
-}
-
-auto Particles2App::initialize_camera( ) -> utils::Result< Particles2App* >
-{
-    auto camera_buffer_layout = vlk::MemoryLayout{ };
-
-    // Each frame's range is bound with its own descriptor offset, which must be aligned.
-    append_memory_size_n(
-        camera_buffer_layout,
-        { sizeof( cam::SimpleCameraRenderParams ),
-          gpu_.physical_device( ).properties( ).limits.minUniformBufferOffsetAlignment },
-        exec::max_frames_in_flight
+    return vlk::objs::VulkanGraphicsPipeline::create(
+        gpu,
+        presentation,
+        {
+            .shader_modules       = std::move( shader_modules ),
+            .descriptor_set_count = exec::max_frames_in_flight,
+            .uniform_binding_sets = { std::move( uniform_bindings ) },
+            .pipeline             = {
+                .vertex_bindings    = std::move( vertex_bindings ),
+                .vertex_attributes  = std::move( vertex_attributes ),
+                .primitive_topology = vk::PrimitiveTopology::ePointList,
+            },
+        }
     );
-
-    LTB_CHECK( camera_ubo_.initialize( {
-        .layout       = std::move( camera_buffer_layout ),
-        .buffer_usage = vk::BufferUsageFlagBits::eUniformBuffer,
-        .memory_properties
-        = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent,
-        .store_mapped_value = true,
-    } ) );
-
-    LTB_CHECK_VALID( graphics_.is_initialized( ) );
-    LTB_CHECK_VALID( 1UZ == graphics_.descriptor_sets( ).size( ) );
-
-    auto const& graphics_descriptor_sets = graphics_.descriptor_sets( ).front( ).get( );
-    for ( auto frame_index = 0U; frame_index < exec::max_frames_in_flight; ++frame_index )
-    {
-        LTB_CHECK_VALID( frame_index < camera_ubo_.layout( ).ranges.size( ) );
-        LTB_CHECK_VALID( frame_index < graphics_descriptor_sets.size( ) );
-
-        auto const& memory_range   = camera_ubo_.layout( ).ranges[ frame_index ];
-        auto const& descriptor_set = graphics_descriptor_sets[ frame_index ];
-
-        auto const descriptor_buffer_info = vk::DescriptorBufferInfo{ }
-                                                .setBuffer( camera_ubo_.buffer( ).get( ) )
-                                                .setOffset( memory_range.offset )
-                                                .setRange( memory_range.size );
-
-        auto const descriptor_writes = std::vector{
-            vk::WriteDescriptorSet{ }
-                .setDstSet( descriptor_set )
-                .setDstBinding( 0U )
-                .setDstArrayElement( 0U )
-                .setDescriptorType( vk::DescriptorType::eUniformBuffer )
-                .setBufferInfo( descriptor_buffer_info ),
-        };
-
-        gpu_.device( ).get( ).updateDescriptorSets( descriptor_writes, { } );
-    }
-
-    return this;
 }
 
 auto Particles2App::compute( ) -> utils::Result< void >

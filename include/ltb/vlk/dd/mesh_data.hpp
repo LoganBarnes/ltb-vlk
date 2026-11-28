@@ -15,11 +15,6 @@ struct MeshData
     objs::VulkanBuffer vbo;
     uint32             draw_count = 0U;
     Uniforms           uniforms   = { };
-
-    explicit MeshData( objs::VulkanGpu& gpu )
-        : vbo( gpu )
-    {
-    }
 };
 
 } // namespace ltb::vlk::dd

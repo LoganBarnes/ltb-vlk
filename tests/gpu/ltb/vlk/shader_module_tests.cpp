@@ -24,16 +24,15 @@ auto vertex_spirv_file( ) -> std::filesystem::path
 
 TEST_F( ShaderModuleTest, LoadsSpirvFromAFile )
 {
-    auto       shader_module = ShaderModule{ gpu_.device( ) };
-    auto const result        = shader_module.initialize( {
-        .spirv_file = vertex_spirv_file( ),
-        .stage      = vk::ShaderStageFlagBits::eVertex,
-    } );
-    ASSERT_TRUE( result.has_value( ) ) << result.error( ).error_message( );
+    auto const shader_module = ShaderModule::create(
+        gpu( ).device( ),
+        { .spirv_file = vertex_spirv_file( ), .stage = vk::ShaderStageFlagBits::eVertex }
+    );
+    ASSERT_TRUE( shader_module.has_value( ) ) << shader_module.error( ).error_message( );
 
-    EXPECT_TRUE( shader_module.is_initialized( ) );
-    EXPECT_EQ( shader_module.settings( ).spirv_file, vertex_spirv_file( ) );
-    EXPECT_TRUE( shader_module.settings( ).spirv_code.empty( ) );
+    EXPECT_TRUE( shader_module->get( ) );
+    EXPECT_EQ( shader_module->settings( ).spirv_file, vertex_spirv_file( ) );
+    EXPECT_TRUE( shader_module->settings( ).spirv_code.empty( ) );
 }
 
 TEST_F( ShaderModuleTest, LoadsEmbeddedSpirvAndKeepsItInTheSettings )
@@ -41,15 +40,14 @@ TEST_F( ShaderModuleTest, LoadsEmbeddedSpirvAndKeepsItInTheSettings )
     auto const code = utils::get_binary_file_contents< uint32 >( vertex_spirv_file( ) );
     ASSERT_TRUE( code.has_value( ) ) << code.error( ).error_message( );
 
-    auto       shader_module = ShaderModule{ gpu_.device( ) };
-    auto const result        = shader_module.initialize( {
-        .spirv_code = code.value( ),
-        .stage      = vk::ShaderStageFlagBits::eVertex,
-    } );
-    ASSERT_TRUE( result.has_value( ) ) << result.error( ).error_message( );
+    auto const shader_module = ShaderModule::create(
+        gpu( ).device( ),
+        { .spirv_code = code.value( ), .stage = vk::ShaderStageFlagBits::eVertex }
+    );
+    ASSERT_TRUE( shader_module.has_value( ) ) << shader_module.error( ).error_message( );
 
-    EXPECT_TRUE( shader_module.is_initialized( ) );
-    EXPECT_EQ( shader_module.settings( ).spirv_code, code.value( ) );
+    EXPECT_TRUE( shader_module->get( ) );
+    EXPECT_EQ( shader_module->settings( ).spirv_code, code.value( ) );
 }
 
 TEST_F( ShaderModuleTest, EmbeddedSpirvIsUsedInsteadOfTheFile )
@@ -57,21 +55,20 @@ TEST_F( ShaderModuleTest, EmbeddedSpirvIsUsedInsteadOfTheFile )
     auto const code = utils::get_binary_file_contents< uint32 >( vertex_spirv_file( ) );
     ASSERT_TRUE( code.has_value( ) ) << code.error( ).error_message( );
 
-    auto       shader_module = ShaderModule{ gpu_.device( ) };
-    auto const result        = shader_module.initialize( {
-        .spirv_file = "this_file_does_not_exist.spv",
-        .spirv_code = code.value( ),
-        .stage      = vk::ShaderStageFlagBits::eVertex,
-    } );
-    EXPECT_TRUE( result.has_value( ) ) << result.error( ).error_message( );
+    auto const shader_module = ShaderModule::create(
+        gpu( ).device( ),
+        {
+            .spirv_file = "this_file_does_not_exist.spv",
+            .spirv_code = code.value( ),
+            .stage      = vk::ShaderStageFlagBits::eVertex,
+        }
+    );
+    EXPECT_TRUE( shader_module.has_value( ) ) << shader_module.error( ).error_message( );
 }
 
 TEST_F( ShaderModuleTest, FailsWithoutAFileOrCode )
 {
-    auto shader_module = ShaderModule{ gpu_.device( ) };
-
-    EXPECT_FALSE( shader_module.initialize( { } ).has_value( ) );
-    EXPECT_FALSE( shader_module.is_initialized( ) );
+    EXPECT_FALSE( ShaderModule::create( gpu( ).device( ), { } ).has_value( ) );
 }
 
 } // namespace

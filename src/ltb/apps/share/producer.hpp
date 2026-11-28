@@ -18,7 +18,6 @@
 
 // standard
 #include <chrono>
-#include <deque>
 #include <optional>
 
 namespace ltb::share
@@ -43,12 +42,8 @@ struct ProducerSettings
 class ShareProducer
 {
 public:
-    explicit ShareProducer( ProducerSettings settings );
-
-    auto initialize( ) -> utils::Result< exec::UpdateLoopStatus >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    /// \brief Sets up rendering and connects to the display. Fails if no display is listening.
+    static auto create( ProducerSettings settings ) -> utils::Result< ShareProducer >;
 
     auto fixed_step_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests;
     auto frame_update( exec::UpdateLoopStatus const& status ) -> exec::UpdateRequests;
@@ -61,7 +56,6 @@ private:
     /// \brief One image the producer renders into and the display reads from.
     struct ImageSlot
     {
-        explicit ImageSlot( vlk::Device& device, vlk::RenderPass& render_pass );
 
         vlk::SharedImage shared;
         vlk::ImageView   view;
@@ -71,37 +65,64 @@ private:
         bool shared_with_display = false;
     };
 
+    ShareProducer(
+        ProducerSettings                  settings,
+        vlk::objs::VulkanGpu              gpu,
+        vlk::RenderPass                   render_pass,
+        vlk::objs::VulkanGraphicsPipeline pipeline,
+        std::vector< ImageSlot >          slots,
+        vlk::CommandPool                  command_pool,
+        vlk::CommandBuffer                command_buffer,
+        vlk::Fence                        render_fence,
+        ipc::Channel                      display
+    );
+
+    // The steps of `create()`, in the order they run.
+    static auto create_render_pass( vlk::objs::VulkanGpu const& gpu )
+        -> utils::Result< vlk::RenderPass >;
+
+    static auto
+    create_pipeline( vlk::objs::VulkanGpu const& gpu, vlk::RenderPass const& render_pass )
+        -> utils::Result< vlk::objs::VulkanGraphicsPipeline >;
+
+    static auto create_slots(
+        vlk::objs::VulkanGpu const& gpu,
+        vlk::RenderPass const&      render_pass,
+        vk::Extent2D                extent
+    ) -> utils::Result< std::vector< ImageSlot > >;
+
+    /// \brief Connects to the display and sends it a handle to each slot's memory.
+    static auto connect_to_display(
+        ProducerSettings const&         settings,
+        vlk::objs::VulkanGpu const&     gpu,
+        std::vector< ImageSlot > const& slots
+    ) -> utils::Result< ipc::Channel >;
+
     ProducerSettings settings_;
 
-    vlk::objs::VulkanGpu gpu_            = { };
-    vk::Queue            graphics_queue_ = nullptr;
-    uint32               queue_family_   = 0U;
+    // Declared in dependency order, so they are destroyed in reverse.
+    vlk::objs::VulkanGpu gpu_;
+    vk::Queue            graphics_queue_;
+    uint32               queue_family_;
 
-    vlk::RenderPass                   render_pass_ = { gpu_.device( ) };
-    vlk::objs::VulkanGraphicsPipeline pipeline_    = { gpu_, render_pass_ };
+    vlk::RenderPass                   render_pass_;
+    vlk::objs::VulkanGraphicsPipeline pipeline_;
 
-    // A deque keeps the slots in place (they hold references to the device).
-    std::deque< ImageSlot > slots_ = { };
+    std::vector< ImageSlot > slots_;
 
-    vlk::CommandPool   command_pool_   = { gpu_.device( ), gpu_.physical_device( ) };
-    vlk::CommandBuffer command_buffer_ = { gpu_.device( ), command_pool_ };
-    vlk::Fence         render_fence_   = { gpu_.device( ) };
+    vlk::CommandPool   command_pool_;
+    vlk::CommandBuffer command_buffer_;
+    vlk::Fence         render_fence_;
 
-    ipc::Channel display_ = { };
+    ipc::Channel display_;
 
-    Clock::time_point start_time_      = { };
-    Clock::time_point next_frame_time_ = { };
+    Clock::time_point start_time_      = Clock::now( );
+    Clock::time_point next_frame_time_ = start_time_;
     uint64            frame_number_    = 0U;
 
     /// \brief The error that stopped the producer, returned from clean_up() so the process
     ///        exits with a failure code.
     std::optional< utils::Error > failure_ = std::nullopt;
-
-    bool initialized_ = false;
-
-    auto initialize_graphics( ) -> utils::Result< void >;
-    auto initialize_slots( ) -> utils::Result< void >;
-    auto connect_to_display( ) -> utils::Result< void >;
 
     /// \brief Handles messages from the display. Returns false once the display has gone.
     auto receive_messages( ) -> utils::Result< bool >;

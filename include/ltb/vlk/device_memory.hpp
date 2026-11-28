@@ -47,27 +47,27 @@ struct MemoryRange
 class DeviceMemory
 {
 public:
-    explicit( false ) DeviceMemory( Device& device );
+    static auto create( Device const& device, DeviceMemorySettings settings )
+        -> utils::Result< DeviceMemory >;
+
+    /// \brief Unmaps the memory if it's mapped, then frees it.
     ~DeviceMemory( );
 
     // No copy
     DeviceMemory( DeviceMemory const& )                    = delete;
     auto operator=( DeviceMemory const& ) -> DeviceMemory& = delete;
 
-    // Move construction only (the device is a reference, so it can't be reassigned).
+    // Moving transfers the memory and whether it is mapped.
     DeviceMemory( DeviceMemory&& other ) noexcept;
-    auto operator=( DeviceMemory&& ) noexcept -> DeviceMemory& = delete;
-
-    auto initialize( DeviceMemorySettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    auto operator=( DeviceMemory&& other ) noexcept -> DeviceMemory&;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::DeviceMemory const&;
     auto get( ) -> vk::DeviceMemory&;
 
-    auto reset( ) -> void;
+    /// \brief The device the memory was allocated from.
+    [[nodiscard( "Const getter" )]]
+    auto device( ) const -> vk::Device;
 
     [[nodiscard( "Const getter" )]]
     auto settings( ) const -> DeviceMemorySettings const&;
@@ -89,10 +89,10 @@ public:
     ) const -> utils::Result< int >;
 
 private:
-    Device& device_;
+    DeviceMemory( DeviceMemorySettings settings, vk::UniqueDeviceMemory device_memory );
 
-    DeviceMemorySettings   settings_      = { };
-    vk::UniqueDeviceMemory device_memory_ = { };
+    DeviceMemorySettings   settings_;
+    vk::UniqueDeviceMemory device_memory_;
 
     bool mapped_ = false;
 };

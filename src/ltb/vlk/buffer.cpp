@@ -14,18 +14,19 @@
 namespace ltb::vlk
 {
 
-Buffer::Buffer( Device& device )
-    : device_( device )
+Buffer::Buffer(
+    BufferSettings         settings,
+    vk::UniqueBuffer       buffer,
+    vk::MemoryRequirements memory_requirements
+)
+    : settings_( std::move( settings ) )
+    , buffer_( std::move( buffer ) )
+    , memory_requirements_( std::move( memory_requirements ) )
 {
 }
 
-auto Buffer::initialize( BufferSettings settings ) -> utils::Result< void >
+auto Buffer::create( Device const& device, BufferSettings settings ) -> utils::Result< Buffer >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
     LTB_CHECK_VALID(
         ( vk::SharingMode::eConcurrent != settings.sharing_mode )
             || ( settings.queue_family_indices.size( ) > 1U ),
@@ -42,21 +43,16 @@ auto Buffer::initialize( BufferSettings settings ) -> utils::Result< void >
         buffer_info.setQueueFamilyIndices( settings.queue_family_indices );
     }
 
-    VK_CHECK( auto buffer, device_.get( ).createBufferUnique( buffer_info ) );
+    VK_CHECK( auto buffer, device.get( ).createBufferUnique( buffer_info ) );
     spdlog::debug( "vk::createBufferUnique()" );
 
-    auto const memory_requirements = device_.get( ).getBufferMemoryRequirements( buffer.get( ) );
+    auto const memory_requirements = device.get( ).getBufferMemoryRequirements( buffer.get( ) );
 
-    settings_            = std::move( settings );
-    buffer_              = std::move( buffer );
-    memory_requirements_ = memory_requirements;
-
-    return utils::success( );
-}
-
-auto Buffer::is_initialized( ) const -> bool
-{
-    return nullptr != buffer_.get( );
+    return Buffer{
+        std::move( settings ),
+        std::move( buffer ),
+        memory_requirements,
+    };
 }
 
 auto Buffer::get( ) const -> vk::Buffer const&
@@ -67,13 +63,6 @@ auto Buffer::get( ) const -> vk::Buffer const&
 auto Buffer::get( ) -> vk::Buffer&
 {
     return buffer_.get( );
-}
-
-auto Buffer::reset( ) -> void
-{
-    memory_requirements_ = vk::MemoryRequirements{ };
-    buffer_.reset( );
-    settings_ = { };
 }
 
 auto Buffer::settings( ) const -> BufferSettings const&

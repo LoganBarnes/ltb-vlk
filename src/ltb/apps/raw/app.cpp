@@ -52,12 +52,16 @@ auto to_string( GLubyte const* const str ) -> std::string
 
 } // namespace
 
-RawApp::RawApp( ) = default;
-
-auto RawApp::initialize( ) -> utils::Result< void >
+RawApp::RawApp( window::GlfwHandle glfw, window::GlfwWindowHandle window )
+    : glfw_( std::move( glfw ) )
+    , window_( std::move( window ) )
 {
-    glfw_init_ = ::glfwInit( );
-    if ( GLFW_FALSE == glfw_init_ )
+}
+
+auto RawApp::create( ) -> utils::Result< RawApp >
+{
+    auto glfw = std::make_unique< window::ScopedGlfw >( );
+    if ( GLFW_FALSE == glfw->init_value )
     {
         return LTB_MAKE_UNEXPECTED_ERROR( "glfwInit( ) failed" );
     }
@@ -75,13 +79,15 @@ auto RawApp::initialize( ) -> utils::Result< void >
     ::glfwWindowHint( GLFW_CONTEXT_VERSION_MAJOR, opengl_major_version );
     ::glfwWindowHint( GLFW_CONTEXT_VERSION_MINOR, opengl_minor_version );
 
-    window_ = ::glfwCreateWindow( window_size.x, window_size.y, "Window", nullptr, nullptr );
-    if ( nullptr == window_ )
+    auto window = window::GlfwWindowHandle{
+        ::glfwCreateWindow( window_size.x, window_size.y, "Window", nullptr, nullptr ),
+    };
+    if ( nullptr == window )
     {
         return LTB_MAKE_UNEXPECTED_ERROR( "::glfwCreateWindow() failed" );
     }
 
-    // ::glfwMakeContextCurrent( window_ );
+    // ::glfwMakeContextCurrent( window.get( ) );
     // ::glfwSwapInterval( 1 );
 
     // if ( 0 != ::gl3wInit( ) )
@@ -98,12 +104,12 @@ auto RawApp::initialize( ) -> utils::Result< void >
     //
     // glClearColor( 0.0f, 0.0f, 1.0f, 0.0f );
 
-    return utils::success( );
+    return RawApp{ std::move( glfw ), std::move( window ) };
 }
 
 auto RawApp::running( ) const -> bool
 {
-    return ( nullptr != window_ ) && !glfwWindowShouldClose( window_ );
+    return GLFW_FALSE == ::glfwWindowShouldClose( window_.get( ) );
 }
 
 auto RawApp::render( ) const -> void
@@ -111,19 +117,6 @@ auto RawApp::render( ) const -> void
     ::glfwWaitEvents( );
     // glViewport( 0, 0, window_size.x, window_size.y );
     // glClear( GL_COLOR_BUFFER_BIT );
-}
-
-auto RawApp::cleanup( ) -> void
-{
-    if ( nullptr != window_ )
-    {
-        ::glfwDestroyWindow( window_ );
-        spdlog::debug( "::glfwDestroyWindow( )" );
-    }
-    if ( GLFW_TRUE == glfw_init_ )
-    {
-        ::glfwTerminate( );
-    }
 }
 
 } // namespace ltb

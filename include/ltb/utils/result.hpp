@@ -8,21 +8,16 @@
 #include "ltb/utils/ignore.hpp"
 #include "ltb/utils/macro.hpp"
 
-namespace tl
-{
-
-template < class T, class E >
-class [[nodiscard]] expected;
-
-}
-
-// external
-#include <tl/expected.hpp>
+// standard
+#include <expected>
+#include <functional>
+#include <type_traits>
+#include <utility>
 
 // Macros to reduce typing when errors occur:
 
-#define LTB_MAKE_UNEXPECTED_ERROR( ... ) ::tl::make_unexpected( LTB_MAKE_ERROR( __VA_ARGS__ ) )
-#define LTB_MAKE_UNEXPECTED_WARNING( ... ) ::tl::make_unexpected( LTB_MAKE_WARNING( __VA_ARGS__ ) )
+#define LTB_MAKE_UNEXPECTED_ERROR( ... ) ::std::unexpected( LTB_MAKE_ERROR( __VA_ARGS__ ) )
+#define LTB_MAKE_UNEXPECTED_WARNING( ... ) ::std::unexpected( LTB_MAKE_WARNING( __VA_ARGS__ ) )
 
 // Do not use this macro directly; use LTB_CHECK_VALID instead.
 #define DETAIL_LTB_CHECK_VALID1( var )                                                             \
@@ -88,7 +83,7 @@ class [[nodiscard]] expected;
     {                                                                                              \
         if ( auto unique_name = to_void( func ); /* check for error -> */ !unique_name )           \
         {                                                                                          \
-            return tl::make_unexpected( unique_name.error( ) );                                    \
+            return ::std::unexpected( unique_name.error( ) );                                      \
         }                                                                                          \
     } while ( false )
 
@@ -97,9 +92,9 @@ class [[nodiscard]] expected;
     auto&& unique_name = ( func );                                                                 \
     if ( !unique_name )                                                                            \
     {                                                                                              \
-        return tl::make_unexpected( unique_name.error( ) );                                        \
+        return ::std::unexpected( unique_name.error( ) );                                          \
     }                                                                                              \
-    var = std::move( unique_name.value( ) )
+    var = std::move( *unique_name )
 
 /// \brief An "overloaded" macro that is replaced by LTB_CHECK1
 ///        or LTB_CHECK2 depending on the number of arguments.
@@ -126,7 +121,7 @@ class [[nodiscard]] expected;
     {                                                                                              \
         return callback( unique_name.error( ) );                                                   \
     }                                                                                              \
-    var = std::move( unique_name.value( ) )
+    var = std::move( *unique_name )
 
 /// \brief Like LTB_CHECK, but on error returns `callback( error )` from the enclosing
 ///        function instead of the error itself. Use it where the enclosing function
@@ -143,76 +138,99 @@ class [[nodiscard]] expected;
 namespace ltb::utils
 {
 
-/// \brief A type of tl::expected that requires the result to be used.
-///
-/// Example usage:
+/// \brief A `std::expected` that has to be used: ignoring a returned `Result` is a compiler
+///        warning, and an error when warnings are errors (`LTB_VLK_USE_STRICT_FLAGS`).
 ///
 /// \code{.cpp}
 ///
-/// // function that returns an int or 'ltb::util::Error'
-/// auto my_function(int non_negative) -> util::Result<int> {
-///     if (non_negative < 0) {
-///         return tl::make_unexpected(LTB_MAKE_ERROR("number is negative"));
+/// // Returns an int or a `utils::Error`.
+/// auto my_function( int non_negative ) -> utils::Result< int >
+/// {
+///     if ( non_negative < 0 )
+///     {
+///         return LTB_MAKE_UNEXPECTED_ERROR( "{} is negative", non_negative );
 ///     }
-///     return non_negative; // Success
+///     return non_negative;
 /// }
 ///
-/// int main() {
-///     // compilation error since the return value is not used (C++17)
-///     my_function(0);
+/// auto caller( ) -> utils::Result< void >
+/// {
+///     my_function( 0 );                           // Doesn't compile: the result is ignored.
 ///
-///     // compilation error since 'result1' is unused
-///     auto result1 = my_function(1);
+///     LTB_CHECK( my_function( 1 ) );              // Returns the error, if any.
+///     LTB_CHECK( auto value, my_function( 2 ) );  // Same, and declares `value` on success.
 ///
-///     // OK, result is used
-///     auto result2 = my_function(2);
-///     if (result2) {
+///     if ( auto result = my_function( 3 ) )       // Handled by hand.
+///     {
+///         use( result.value( ) );
 ///     }
 ///
-///     // OK, throws on error
-///     my_function(3).value();
+///     utils::ignore( my_function( 4 ) );          // Deliberately ignored.
 ///
-///     // OK, clearer error handling
-///     my_function(4).or_else(util::throw_error<>).value();
-///
-///     // OK
-///     my_function(5).map([](auto i) { return std::to_string(i); }).value_or(std::string("NEG"));
-///
-///     // OK, but not recommended
-///     util::ignore(my_function(6));
-///
-///     // OK, but not recommended
-///     auto result3 = my_function(7);
-///     ltb::util::ignore(result3);
-///
-///     return 0;
+///     return utils::success( );
 /// }
 ///
 /// \endcode
 template < typename T = void, typename E = Error >
-using Result = tl::expected< T, E >;
+class [[nodiscard]] Result : public std::expected< T, E >
+{
+public:
+    using std::expected< T, E >::expected;
+
+    Result( ) = default;
+
+    explicit( false ) Result( std::expected< T, E > const& other )
+        : std::expected< T, E >( other )
+    {
+    }
+
+    explicit( false ) Result( std::expected< T, E >&& other )
+        : std::expected< T, E >( std::move( other ) )
+    {
+    }
+
+    /// \brief Calls `next` with the value (or with nothing for a `Result< void >`) and
+    ///        returns its `Result`. If this is an error, returns the error instead.
+    /// \details Replaces `std::expected::and_then`, which only accepts functions that
+    ///          return a `std::expected` itself.
+    template < typename Self, typename Next >
+    auto and_then( this Self&& self, Next&& next )
+    {
+        if constexpr ( std::is_void_v< T > )
+        {
+            using NextResult = std::remove_cvref_t< std::invoke_result_t< Next > >;
+            if ( self.has_value( ) )
+            {
+                return NextResult{ std::invoke( std::forward< Next >( next ) ) };
+            }
+            return NextResult{ std::unexpect, std::forward< Self >( self ).error( ) };
+        }
+        else
+        {
+            using NextResult = std::remove_cvref_t<
+                std::invoke_result_t< Next, decltype( *std::forward< Self >( self ) ) > >;
+            if ( self.has_value( ) )
+            {
+                return NextResult{
+                    std::invoke( std::forward< Next >( next ), *std::forward< Self >( self ) ),
+                };
+            }
+            return NextResult{ std::unexpect, std::forward< Self >( self ).error( ) };
+        }
+    }
+};
 
 auto success( ) -> Result< void >;
 
-/// \brief A wrapper around `util::Result`s to show the result has
-///        been handled and to suppress the related compiler warning.
-template < typename... Args >
-void handled( Args&&... )
-{
-}
-
-/// Convert a result to a void result
-template < typename E >
-auto to_void( Result< void, E > const& result ) -> Result< void >
-{
-    return result;
-}
-
-/// Convert a result to a void result
+/// \brief Drops a result's value, keeping only whether it succeeded.
 template < typename T, typename E >
-auto to_void( Result< T, E > const& result ) -> Result< void >
+auto to_void( Result< T, E > const& result ) -> Result< void, E >
 {
-    return result.map( []( auto const& ) {} );
+    if ( result.has_value( ) )
+    {
+        return { };
+    }
+    return std::unexpected( result.error( ) );
 }
 
 } // namespace ltb::utils

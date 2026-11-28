@@ -9,6 +9,7 @@
 #include "ltb/vlk/command_buffer.hpp"
 #include "ltb/vlk/command_pool.hpp"
 #include "ltb/vlk/device_memory.hpp"
+#include "ltb/vlk/headless_gpu_fixture.hpp"
 #include "ltb/vlk/image.hpp"
 #include "ltb/vlk/objs/vulkan_gpu.hpp"
 
@@ -22,6 +23,7 @@
 #include <array>
 #include <cstdlib>
 #include <functional>
+#include <optional>
 #include <string_view>
 
 namespace ltb::vlk
@@ -58,15 +60,12 @@ auto graphics_family( objs::VulkanGpu const& gpu ) -> uint32
 
 /// \brief Records commands into a one-time command buffer, submits them, and waits.
 auto submit_and_wait(
-    objs::VulkanGpu&                                  gpu,
+    objs::VulkanGpu const&                            gpu,
     std::function< void( vk::CommandBuffer const& ) > record
 ) -> utils::Result< void >
 {
-    auto pool = CommandPool{ gpu.device( ), gpu.physical_device( ) };
-    LTB_CHECK( pool.initialize( ) );
-
-    auto command_buffer = CommandBuffer{ gpu.device( ), pool };
-    LTB_CHECK( command_buffer.initialize( ) );
+    LTB_CHECK( auto const pool, CommandPool::create( gpu.device( ) ) );
+    LTB_CHECK( auto const command_buffer, CommandBuffer::create( gpu.device( ), pool ) );
     auto const& commands = command_buffer.get( );
 
     VK_CHECK( commands.begin(
@@ -91,38 +90,41 @@ protected:
             .device = { .extensions = { VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME } },
         };
 
-        auto result = exporter_.initialize( settings ).and_then( [ this, &settings ] {
-            return importer_.initialize( settings );
-        } );
-        if ( !result )
+        auto exporter = objs::VulkanGpu::create( settings );
+        auto importer = objs::VulkanGpu::create( settings );
+        if ( !exporter || !importer )
         {
-            auto const* const require_gpu = std::getenv( "LTB_VLK_REQUIRE_GPU" );
-            if ( ( nullptr != require_gpu ) && ( std::string_view{ require_gpu } == "1" ) )
+            auto const& error = ( !exporter ) ? exporter.error( ) : importer.error( );
+            if ( gpu_is_required( ) )
             {
-                FAIL( ) << "No device with VK_KHR_external_memory_fd: "
-                        << result.error( ).error_message( );
+                FAIL( ) << "No device with VK_KHR_external_memory_fd: " << error.error_message( );
             }
-            GTEST_SKIP( ) << "No device with VK_KHR_external_memory_fd: "
-                          << result.error( ).error_message( );
+            GTEST_SKIP( ) << "No device with VK_KHR_external_memory_fd: " << error.error_message( );
         }
+        exporter_.emplace( std::move( exporter.value( ) ) );
+        importer_.emplace( std::move( importer.value( ) ) );
     }
 
-    // Two separate devices stand in for two processes.
-    objs::VulkanGpu exporter_ = { };
-    objs::VulkanGpu importer_ = { };
+    // Two separate devices stand in for two processes. Only valid once `SetUp()` has
+    // succeeded (i.e. inside a test that wasn't skipped).
+    std::optional< objs::VulkanGpu > exporter_ = std::nullopt;
+    std::optional< objs::VulkanGpu > importer_ = std::nullopt;
 };
 
 TEST_F( ExternalMemoryTest, BothDevicesHaveTheSameIdentity )
 {
-    EXPECT_EQ( exporter_.physical_device( ).identity( ), importer_.physical_device( ).identity( ) );
+    EXPECT_EQ(
+        exporter_->physical_device( ).identity( ),
+        importer_->physical_device( ).identity( )
+    );
 }
 
 TEST_F( ExternalMemoryTest, ExportFdRequiresAnExportableAllocation )
 {
-    auto memory = DeviceMemory{ exporter_.device( ) };
-    ASSERT_TRUE( memory.initialize( { .allocation_size = 256U } ).has_value( ) );
+    auto const memory = DeviceMemory::create( exporter_->device( ), { .allocation_size = 256U } );
+    ASSERT_TRUE( memory.has_value( ) ) << memory.error( ).error_message( );
 
-    EXPECT_FALSE( memory.export_fd( ).has_value( ) );
+    EXPECT_FALSE( memory->export_fd( ).has_value( ) );
 }
 
 TEST_F( ExternalMemoryTest, ImportedImageSeesExportedPixels )
@@ -131,32 +133,36 @@ TEST_F( ExternalMemoryTest, ImportedImageSeesExportedPixels )
     constexpr auto pixel_bytes = std::array< uint8, 4 >{ 0U, 255U, 0U, 255U };
 
     // ----- Exporter: clear an image and export its memory -----
-    auto exported_image = Image{ exporter_.device( ) };
-    ASSERT_TRUE( exported_image.initialize( shared_image_settings( ) ).has_value( ) );
+    auto exported_image_result = Image::create( exporter_->device( ), shared_image_settings( ) );
+    ASSERT_TRUE( exported_image_result.has_value( ) );
+    auto& exported_image = exported_image_result.value( );
 
     auto const requirements = exported_image.memory_requirements( );
     auto const memory_type
-        = exporter_.physical_device( )
+        = exporter_->physical_device( )
               .find_memory_type_index( { requirements }, vk::MemoryPropertyFlagBits::eDeviceLocal );
     ASSERT_TRUE( memory_type.has_value( ) );
 
-    auto exported_memory = DeviceMemory{ exporter_.device( ) };
-    ASSERT_TRUE( exported_memory
-                     .initialize( {
-                         .allocation_size     = requirements.size,
-                         .memory_type_index   = memory_type.value( ),
-                         .export_handle_types = vk::ExternalMemoryHandleTypeFlagBits::eOpaqueFd,
-                         .dedicated_image     = exported_image.get( ),
-                     } )
-                     .has_value( ) );
+    auto exported_memory_result = DeviceMemory::create(
+        exporter_->device( ),
+        {
+            .allocation_size     = requirements.size,
+            .memory_type_index   = memory_type.value( ),
+            .export_handle_types = vk::ExternalMemoryHandleTypeFlagBits::eOpaqueFd,
+            .dedicated_image     = exported_image.get( ),
+        }
+    );
+    ASSERT_TRUE( exported_memory_result.has_value( ) );
+    auto& exported_memory = exported_memory_result.value( );
+
     ASSERT_EQ(
-        exporter_.device( )
+        exporter_->device( )
             .get( )
             .bindImageMemory( exported_image.get( ), exported_memory.get( ), 0U ),
         vk::Result::eSuccess
     );
 
-    auto const cleared = submit_and_wait( exporter_, [ & ]( vk::CommandBuffer const& commands ) {
+    auto const cleared = submit_and_wait( *exporter_, [ & ]( vk::CommandBuffer const& commands ) {
         commands.pipelineBarrier(
             vk::PipelineStageFlagBits::eTopOfPipe,
             vk::PipelineStageFlagBits::eTransfer,
@@ -191,7 +197,7 @@ TEST_F( ExternalMemoryTest, ImportedImageSeesExportedPixels )
                 .setOldLayout( vk::ImageLayout::eTransferDstOptimal )
                 .setNewLayout( vk::ImageLayout::eTransferSrcOptimal )
                 .setSrcAccessMask( vk::AccessFlagBits::eTransferWrite )
-                .setSrcQueueFamilyIndex( graphics_family( exporter_ ) )
+                .setSrcQueueFamilyIndex( graphics_family( *exporter_ ) )
                 .setDstQueueFamilyIndex( vk::QueueFamilyExternal )
         );
     } );
@@ -201,56 +207,68 @@ TEST_F( ExternalMemoryTest, ImportedImageSeesExportedPixels )
     ASSERT_TRUE( exported_fd.has_value( ) ) << exported_fd.error( ).error_message( );
 
     // ----- Importer: import the memory and copy the pixels back to the host -----
-    auto imported_image = Image{ importer_.device( ) };
-    ASSERT_TRUE( imported_image.initialize( shared_image_settings( ) ).has_value( ) );
+    auto imported_image_result = Image::create( importer_->device( ), shared_image_settings( ) );
+    ASSERT_TRUE( imported_image_result.has_value( ) );
+    auto& imported_image = imported_image_result.value( );
     ASSERT_TRUE(
         ( imported_image.memory_requirements( ).memoryTypeBits >> memory_type.value( ) ) & 1U
     );
 
-    auto       imported_memory = DeviceMemory{ importer_.device( ) };
-    auto const imported        = imported_memory.initialize( {
-        .allocation_size   = requirements.size,
-        .memory_type_index = memory_type.value( ),
-        .import_fd         = exported_fd.value( ),
-        .dedicated_image   = imported_image.get( ),
-    } );
+    auto imported = DeviceMemory::create(
+        importer_->device( ),
+        {
+            .allocation_size   = requirements.size,
+            .memory_type_index = memory_type.value( ),
+            .import_fd         = exported_fd.value( ),
+            .dedicated_image   = imported_image.get( ),
+        }
+    );
     if ( !imported )
     {
         ::close( exported_fd.value( ) ); // Still ours if the import failed.
     }
     ASSERT_TRUE( imported.has_value( ) ) << imported.error( ).error_message( );
+    auto& imported_memory = imported.value( );
+
     ASSERT_EQ(
-        importer_.device( )
+        importer_->device( )
             .get( )
             .bindImageMemory( imported_image.get( ), imported_memory.get( ), 0U ),
         vk::Result::eSuccess
     );
 
-    auto readback = Buffer{ importer_.device( ) };
-    ASSERT_TRUE( readback
-                     .initialize( {
-                         .size  = image_extent.width * image_extent.height * pixel_bytes.size( ),
-                         .usage = vk::BufferUsageFlagBits::eTransferDst,
-                     } )
-                     .has_value( ) );
-    auto const readback_type = importer_.physical_device( ).find_memory_type_index(
+    auto readback_result = Buffer::create(
+        importer_->device( ),
+        {
+            .size  = image_extent.width * image_extent.height * pixel_bytes.size( ),
+            .usage = vk::BufferUsageFlagBits::eTransferDst,
+        }
+    );
+    ASSERT_TRUE( readback_result.has_value( ) ) << readback_result.error( ).error_message( );
+    auto& readback = readback_result.value( );
+
+    auto const readback_type = importer_->physical_device( ).find_memory_type_index(
         { readback.memory_requirements( ) },
         vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent
     );
     ASSERT_TRUE( readback_type.has_value( ) );
-    auto readback_memory = DeviceMemory{ importer_.device( ) };
-    ASSERT_TRUE( readback_memory
-                     .initialize( {
-                         .allocation_size   = readback.memory_requirements( ).size,
-                         .memory_type_index = readback_type.value( ),
-                     } )
-                     .has_value( ) );
+
+    auto readback_memory_result = DeviceMemory::create(
+        importer_->device( ),
+        {
+            .allocation_size   = readback.memory_requirements( ).size,
+            .memory_type_index = readback_type.value( ),
+        }
+    );
+    ASSERT_TRUE( readback_memory_result.has_value( ) );
+    auto& readback_memory = readback_memory_result.value( );
+
     ASSERT_EQ(
-        importer_.device( ).get( ).bindBufferMemory( readback.get( ), readback_memory.get( ), 0U ),
+        importer_->device( ).get( ).bindBufferMemory( readback.get( ), readback_memory.get( ), 0U ),
         vk::Result::eSuccess
     );
 
-    auto const copied = submit_and_wait( importer_, [ & ]( vk::CommandBuffer const& commands ) {
+    auto const copied = submit_and_wait( *importer_, [ & ]( vk::CommandBuffer const& commands ) {
         // Acquire ownership from the external queue family (matching the release above).
         commands.pipelineBarrier(
             vk::PipelineStageFlagBits::eTopOfPipe,
@@ -265,7 +283,7 @@ TEST_F( ExternalMemoryTest, ImportedImageSeesExportedPixels )
                 .setNewLayout( vk::ImageLayout::eTransferSrcOptimal )
                 .setDstAccessMask( vk::AccessFlagBits::eTransferRead )
                 .setSrcQueueFamilyIndex( vk::QueueFamilyExternal )
-                .setDstQueueFamilyIndex( graphics_family( importer_ ) )
+                .setDstQueueFamilyIndex( graphics_family( *importer_ ) )
         );
         commands.copyImageToBuffer(
             imported_image.get( ),

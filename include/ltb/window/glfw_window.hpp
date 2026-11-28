@@ -15,15 +15,9 @@ namespace ltb::window
 class GlfwWindow : public Window
 {
 public:
-    /// \brief Creates a window with the specified settings.
-    explicit GlfwWindow( GlfwContext& context, WindowSettings settings );
-
-    /// \brief Initializes the window.
-    auto initialize( ) -> utils::Result< void >;
-
-    /// \brief Returns true if the window was initialized successfully.
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool override;
+    /// \brief Creates a window with the specified settings. The context has to outlive it.
+    static auto create( GlfwContext const& context, WindowSettings const& settings )
+        -> utils::Result< GlfwWindow >;
 
     /// \brief Returns true if the window requested to close.
     [[nodiscard( "Const getter" )]]
@@ -48,23 +42,21 @@ public:
     auto create_vulkan_surface( vk::Instance const& instance ) const
         -> utils::Result< vk::SurfaceKHR > override;
 
-    /// \brief The raw GLFW window handle. This will be null if
-    ///        the window was not initialized successfully.
+    /// \brief The raw GLFW window handle.
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> GLFWwindow*;
 
 private:
-    GlfwContext&         context_;
-    WindowSettings const settings_;
+    GlfwWindow( GlfwWindowHandle window, std::unique_ptr< CallbackData > callback_data );
 
     /// \brief RAII object to handle a GLFW window.
-    GlfwWindowHandle window_ = nullptr;
+    GlfwWindowHandle window_;
 
     /// \brief The data passed to GLFW callbacks.
     /// \details CallbackData is its own struct and stored as a smart pointer because GLFW
     ///          requires a raw pointer to the data. If callback_data was stored as a local
     ///          member variable and this class was moved, the pointer would become invalid.
-    std::unique_ptr< CallbackData > callback_data_ = nullptr;
+    std::unique_ptr< CallbackData > callback_data_;
 };
 
 } // namespace ltb::window

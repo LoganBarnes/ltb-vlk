@@ -66,12 +66,10 @@ struct DeviceIdentity
 class PhysicalDevice
 {
 public:
-    explicit( false ) PhysicalDevice( Instance& instance );
-
-    auto initialize( DeviceSettings settings, Surface const* surface ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    /// \brief Selects the most suitable GPU. If `surface` isn't null, the GPU has to be
+    ///        able to present to it.
+    static auto create( Instance const& instance, Surface const* surface, DeviceSettings settings )
+        -> utils::Result< PhysicalDevice >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::PhysicalDevice const&;
@@ -105,15 +103,22 @@ public:
     ) const -> utils::Result< uint32 >;
 
 private:
-    Instance& instance_;
+    PhysicalDevice(
+        DeviceSettings               settings,
+        vk::PhysicalDevice           physical_device,
+        std::vector< char const* >   extensions,
+        vk::PhysicalDeviceProperties properties,
+        QueueFamilyMap               queue_families,
+        vk::Format                   depth_image_format
+    );
 
-    DeviceSettings               settings_              = { };
-    vk::PhysicalDevice           physical_device_       = { };
-    std::vector< char const* >   extensions_            = { };
-    vk::PhysicalDeviceProperties properties_            = { };
-    QueueFamilyMap               queue_families_        = { };
-    std::set< QueueIndex >       unique_queue_families_ = { };
-    vk::Format                   depth_image_format_    = vk::Format::eUndefined;
+    DeviceSettings               settings_;
+    vk::PhysicalDevice           physical_device_;
+    std::vector< char const* >   extensions_;
+    vk::PhysicalDeviceProperties properties_;
+    QueueFamilyMap               queue_families_;
+    std::set< QueueIndex >       unique_queue_families_;
+    vk::Format                   depth_image_format_;
 };
 
 } // namespace ltb::vlk

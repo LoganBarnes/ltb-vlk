@@ -87,5 +87,70 @@ TEST( ResultMacroTests, CheckOrAssignsOnSuccessAndReturnsCallbackResultOnError )
     EXPECT_EQ( check_or_assign( false ), "no int" );
 }
 
+auto int_to_string( int const value ) -> Result< std::string >
+{
+    return std::to_string( value );
+}
+
+struct Counter
+{
+    int count = 0;
+
+    auto increment( ) -> Result< Counter* >
+    {
+        ++count;
+        return this;
+    }
+
+    auto fail( ) -> Result< Counter* >
+    {
+        return LTB_MAKE_UNEXPECTED_ERROR( "counter failed" );
+    }
+};
+
+TEST( ResultTests, AndThenPassesTheValueToTheNextFunction )
+{
+    auto const result = make_int( true ).and_then( int_to_string );
+    ASSERT_TRUE( result.has_value( ) );
+    EXPECT_EQ( result.value( ), "42" );
+}
+
+TEST( ResultTests, AndThenReturnsTheFirstErrorWithoutCallingTheNextFunction )
+{
+    auto const result = make_int( false ).and_then( int_to_string );
+    ASSERT_FALSE( result.has_value( ) );
+    EXPECT_EQ( result.error( ).error_message( ), "no int" );
+}
+
+TEST( ResultTests, AndThenChainsMemberFunctionsUntilOneFails )
+{
+    auto counter = Counter{ };
+
+    auto const result = counter.increment( )
+                            .and_then( &Counter::increment )
+                            .and_then( &Counter::fail )
+                            .and_then( &Counter::increment );
+
+    ASSERT_FALSE( result.has_value( ) );
+    EXPECT_EQ( result.error( ).error_message( ), "counter failed" );
+    EXPECT_EQ( counter.count, 2 );
+}
+
+TEST( ResultTests, AndThenOnAVoidResultCallsTheNextFunctionWithNothing )
+{
+    auto const result = success( ).and_then( [] { return make_int( true ); } );
+    ASSERT_TRUE( result.has_value( ) );
+    EXPECT_EQ( result.value( ), 42 );
+}
+
+TEST( ResultTests, ToVoidKeepsOnlySuccessOrTheError )
+{
+    EXPECT_TRUE( to_void( make_int( true ) ).has_value( ) );
+
+    auto const failed = to_void( make_int( false ) );
+    ASSERT_FALSE( failed.has_value( ) );
+    EXPECT_EQ( failed.error( ).error_message( ), "no int" );
+}
+
 } // namespace
 } // namespace ltb::utils

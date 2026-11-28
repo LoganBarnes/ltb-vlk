@@ -13,38 +13,24 @@
 namespace ltb::vlk
 {
 
-Fence::Fence( Device& device )
-    : device_( device )
+Fence::Fence( FenceSettings settings, vk::UniqueFence fence )
+    : settings_( std::move( settings ) )
+    , fence_( std::move( fence ) )
 {
 }
 
-auto Fence::initialize( ) -> utils::Result< void >
+auto Fence::create( Device const& device, FenceSettings const settings ) -> utils::Result< Fence >
 {
-    return this->initialize( settings_ );
-}
-
-auto Fence::initialize( FenceSettings const settings ) -> utils::Result< void >
-{
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
 
     auto const fence_info = vk::FenceCreateInfo{ }.setFlags( settings.flags );
 
-    VK_CHECK( auto fence, device_.get( ).createFenceUnique( fence_info ) );
+    VK_CHECK( auto fence, device.get( ).createFenceUnique( fence_info ) );
     spdlog::debug( "vk::createFenceUnique()" );
 
-    settings_ = settings;
-    fence_    = std::move( fence );
-
-    return utils::success( );
-}
-
-auto Fence::is_initialized( ) const -> bool
-{
-    return nullptr != fence_.get( );
+    return Fence{
+        settings,
+        std::move( fence ),
+    };
 }
 
 auto Fence::get( ) const -> vk::Fence const&

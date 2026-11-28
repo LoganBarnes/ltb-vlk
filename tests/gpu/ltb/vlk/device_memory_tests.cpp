@@ -17,47 +17,45 @@ namespace
 class DeviceMemoryTest : public HeadlessGpuTest
 {
 protected:
-    auto host_visible_memory( ) -> DeviceMemory
+    auto host_visible_memory( ) -> utils::Result< DeviceMemory >
     {
-        auto const memory_type_index = gpu_.physical_device( ).find_memory_type_index(
-            { vk::MemoryRequirements{ 256U, 0U, ~0U } },
-            vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent
+        LTB_CHECK(
+            auto const memory_type_index,
+            gpu( ).physical_device( ).find_memory_type_index(
+                { vk::MemoryRequirements{ 256U, 0U, ~0U } },
+                vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent
+            )
         );
-        EXPECT_TRUE( memory_type_index.has_value( ) );
-
-        auto memory = DeviceMemory{ gpu_.device( ) };
-        EXPECT_TRUE( memory
-                         .initialize( {
-                             .allocation_size   = 256U,
-                             .memory_type_index = memory_type_index.value_or( 0U ),
-                         } )
-                         .has_value( ) );
-        return memory;
+        return DeviceMemory::create(
+            gpu( ).device( ),
+            { .allocation_size = 256U, .memory_type_index = memory_type_index }
+        );
     }
 };
 
 TEST_F( DeviceMemoryTest, UnmapIsSafeToCallRepeatedly )
 {
     auto memory = host_visible_memory( );
+    ASSERT_TRUE( memory.has_value( ) ) << memory.error( ).error_message( );
 
-    memory.unmap( ); // Not mapped yet
-    ASSERT_TRUE( memory.map( ).has_value( ) );
-    memory.unmap( );
-    memory.unmap( ); // Already unmapped
+    memory->unmap( ); // Not mapped yet
+
+    ASSERT_TRUE( memory->map( ).has_value( ) );
+    memory->unmap( );
+    memory->unmap( ); // Already unmapped
 
     // Can be mapped again after unmapping.
-    EXPECT_TRUE( memory.map( ).has_value( ) );
+    EXPECT_TRUE( memory->map( ).has_value( ) );
 }
 
 TEST_F( DeviceMemoryTest, MoveTransfersOwnershipAndMappedState )
 {
     auto memory = host_visible_memory( );
-    ASSERT_TRUE( memory.map( ).has_value( ) );
+    ASSERT_TRUE( memory.has_value( ) ) << memory.error( ).error_message( );
+    ASSERT_TRUE( memory->map( ).has_value( ) );
 
-    auto moved = DeviceMemory{ std::move( memory ) };
-
-    EXPECT_FALSE( memory.is_initialized( ) ); // NOLINT(bugprone-use-after-move)
-    EXPECT_TRUE( moved.is_initialized( ) );
+    auto moved = DeviceMemory{ std::move( memory.value( ) ) };
+    EXPECT_TRUE( moved.get( ) );
     EXPECT_EQ( moved.size( ), 256U );
 
     // Still mapped, so mapping again is an error until it's unmapped.
@@ -66,14 +64,36 @@ TEST_F( DeviceMemoryTest, MoveTransfersOwnershipAndMappedState )
     EXPECT_TRUE( moved.map( ).has_value( ) );
 }
 
+TEST_F( DeviceMemoryTest, MoveAssignmentReplacesTheMemoryAndMappedState )
+{
+    auto first = host_visible_memory( );
+    ASSERT_TRUE( first.has_value( ) ) << first.error( ).error_message( );
+    auto second = host_visible_memory( );
+    ASSERT_TRUE( second.has_value( ) ) << second.error( ).error_message( );
+
+    ASSERT_TRUE( first->map( ).has_value( ) );
+    auto const second_handle = second->get( );
+
+    // The mapped memory being replaced is unmapped and freed.
+    first.value( ) = std::move( second.value( ) );
+    EXPECT_EQ( first->get( ), second_handle );
+
+    // The memory that was moved in wasn't mapped.
+    EXPECT_TRUE( first->map( ).has_value( ) );
+}
+
 TEST_F( DeviceMemoryTest, CanBeStoredInAVector )
 {
     auto memories = std::vector< DeviceMemory >{ };
-    memories.push_back( host_visible_memory( ) );
-    memories.push_back( host_visible_memory( ) );
+    for ( auto i = 0; i < 2; ++i )
+    {
+        auto memory = host_visible_memory( );
+        ASSERT_TRUE( memory.has_value( ) ) << memory.error( ).error_message( );
+        memories.push_back( std::move( memory.value( ) ) );
+    }
 
-    EXPECT_TRUE( memories[ 0 ].is_initialized( ) );
-    EXPECT_TRUE( memories[ 1 ].is_initialized( ) );
+    EXPECT_TRUE( memories[ 0 ].get( ) );
+    EXPECT_TRUE( memories[ 1 ].get( ) );
 }
 
 } // namespace

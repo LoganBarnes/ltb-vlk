@@ -20,14 +20,9 @@ struct VulkanBuffersSettings
 class VulkanBuffers
 {
 public:
-    explicit( false ) VulkanBuffers( VulkanGpu& gpu );
-
-    auto initialize( VulkanBuffersSettings const& settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
-
-    auto reset( ) -> void;
+    /// \brief Creates several buffers that share one block of memory.
+    static auto create( VulkanGpu const& gpu, VulkanBuffersSettings const& settings )
+        -> utils::Result< VulkanBuffers >;
 
     [[nodiscard( "Const getter" )]]
     auto layout( ) const -> MemoryLayout const&;
@@ -41,13 +36,12 @@ public:
     auto memory( ) -> DeviceMemory&;
 
 private:
-    VulkanGpu& gpu_;
+    VulkanBuffers( std::vector< Buffer > buffers, MemoryLayout layout, DeviceMemory memory );
 
-    std::vector< Buffer > buffers_ = { };
-    MemoryLayout          layout_  = { };
-    DeviceMemory          memory_  = { gpu_.device( ) };
-
-    bool initialized_ = false;
+    // The memory is destroyed before the buffers it backs (member order).
+    std::vector< Buffer > buffers_;
+    MemoryLayout          layout_;
+    DeviceMemory          memory_;
 };
 
 } // namespace ltb::vlk::objs

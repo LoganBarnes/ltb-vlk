@@ -22,19 +22,17 @@ auto external_memory_device_extensions( ) -> std::vector< char const* >
     return { VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME };
 }
 
-auto import_memory( DeviceMemory& memory, DeviceMemorySettings settings, ipc::NativeHandle& handle )
-    -> utils::Result< void >
+auto import_memory( Device const& device, DeviceMemorySettings settings, ipc::NativeHandle& handle )
+    -> utils::Result< DeviceMemory >
 {
     settings.import_fd = handle.get( );
-    LTB_CHECK( memory.initialize( settings ) );
+    LTB_CHECK( auto memory, DeviceMemory::create( device, settings ) );
     handle.release( ); // Vulkan owns the descriptor once the import succeeds.
-    return utils::success( );
+    return memory;
 }
 
-auto export_memory( Device const& device, DeviceMemory const& memory )
-    -> utils::Result< ipc::NativeHandle >
+auto export_memory( DeviceMemory const& memory ) -> utils::Result< ipc::NativeHandle >
 {
-    utils::ignore( device );
     LTB_CHECK( auto const fd, memory.export_fd( external_memory_handle_type( ) ) );
     return ipc::NativeHandle{ fd };
 }

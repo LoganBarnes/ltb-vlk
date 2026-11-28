@@ -11,6 +11,7 @@
 
 // standard
 #include <cstdlib>
+#include <optional>
 #include <string_view>
 
 namespace ltb::vlk
@@ -33,7 +34,8 @@ class HeadlessGpuTest : public ::testing::Test
 protected:
     void SetUp( ) override
     {
-        if ( auto const result = gpu_.initialize( { } ); !result )
+        auto result = objs::VulkanGpu::create( );
+        if ( !result )
         {
             if ( gpu_is_required( ) )
             {
@@ -42,9 +44,18 @@ protected:
             }
             GTEST_SKIP( ) << "No usable Vulkan device: " << result.error( ).error_message( );
         }
+        gpu_.emplace( std::move( result.value( ) ) );
     }
 
-    objs::VulkanGpu gpu_ = { };
+    /// \brief Only valid once `SetUp()` has succeeded (i.e. inside a test that wasn't skipped).
+    [[nodiscard( "Const getter" )]]
+    auto gpu( ) -> objs::VulkanGpu&
+    {
+        return gpu_.value( );
+    }
+
+private:
+    std::optional< objs::VulkanGpu > gpu_ = std::nullopt;
 };
 
 } // namespace ltb::vlk

@@ -154,25 +154,21 @@ auto render_pass_settings_2d( vk::Format const color_format ) -> RenderPassSetti
     return settings;
 }
 
-RenderPass::RenderPass( Device& device )
-    : device_( device )
+RenderPass::RenderPass(
+    std::unique_ptr< RenderPassSettings > settings,
+    vk::UniqueRenderPass                  render_pass
+)
+    : settings_( std::move( settings ) )
+    , render_pass_( std::move( render_pass ) )
 {
 }
 
-auto RenderPass::initialize( RenderPassSettings settings ) -> utils::Result< void >
+auto RenderPass::create(
+    Device const&          device,
+    RenderPassSettings     settings,
+    Swapchain const* const swapchain
+) -> utils::Result< RenderPass >
 {
-    return this->initialize( std::move( settings ), nullptr );
-}
-
-auto RenderPass::initialize( RenderPassSettings settings, Swapchain const* const swapchain )
-    -> utils::Result< void >
-{
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( device_.is_initialized( ) );
-
     for ( auto& attachment : settings.attachments )
     {
         if ( vk::Format::eUndefined == attachment.format )
@@ -184,7 +180,9 @@ auto RenderPass::initialize( RenderPassSettings settings, Swapchain const* const
             }
             else
             {
-                return LTB_MAKE_UNEXPECTED_ERROR( "initialize(): attachment has undefined format" );
+                return LTB_MAKE_UNEXPECTED_ERROR(
+                    "A render pass attachment has an undefined format"
+                );
             }
         }
     }
@@ -198,22 +196,15 @@ auto RenderPass::initialize( RenderPassSettings settings, Swapchain const* const
                                       .setSubpasses( settings.subpasses )
                                       .setDependencies( settings.dependencies );
 
-    VK_CHECK( auto render_pass, device_.get( ).createRenderPassUnique( render_pass_info ) );
+    VK_CHECK( auto render_pass, device.get( ).createRenderPassUnique( render_pass_info ) );
     spdlog::debug( "vk::createRenderPassUnique()" );
 
-    settings_    = std::move( settings );
-    render_pass_ = std::move( render_pass );
-
-    // The move changed the address of `depth_attachment_ref`, so re-point again so that
+    // The move changes the address of `depth_attachment_ref`, so re-point again so that
     // `settings()` never hands out pointers into the destroyed local copy.
-    std::ranges::for_each( settings_.subpasses, RepointSubpass{ settings_ } );
+    auto stored_settings = std::make_unique< RenderPassSettings >( std::move( settings ) );
+    std::ranges::for_each( stored_settings->subpasses, RepointSubpass{ *stored_settings } );
 
-    return utils::success( );
-}
-
-auto RenderPass::is_initialized( ) const -> bool
-{
-    return nullptr != render_pass_.get( );
+    return RenderPass{ std::move( stored_settings ), std::move( render_pass ) };
 }
 
 auto RenderPass::get( ) const -> vk::RenderPass const&
@@ -226,15 +217,9 @@ auto RenderPass::get( ) -> vk::RenderPass&
     return render_pass_.get( );
 }
 
-auto RenderPass::reset( ) -> void
-{
-    render_pass_.reset( );
-    settings_ = { };
-}
-
 auto RenderPass::settings( ) const -> RenderPassSettings const&
 {
-    return settings_;
+    return *settings_;
 }
 
 } // namespace ltb::vlk

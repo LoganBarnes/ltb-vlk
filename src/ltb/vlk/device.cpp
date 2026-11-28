@@ -46,25 +46,27 @@ struct MakeQueuePair
 
 } // namespace
 
-Device::Device( PhysicalDevice& physical_device )
-    : physical_device_( physical_device )
+Device::Device(
+    PhysicalDevice   physical_device,
+    vk::UniqueDevice device,
+    QueueMap         queues,
+    bool const       fifo_latest_ready_enabled
+)
+    : physical_device_( std::move( physical_device ) )
+    , device_( std::move( device ) )
+    , queues_( std::move( queues ) )
+    , fifo_latest_ready_enabled_( fifo_latest_ready_enabled )
 {
 }
 
-auto Device::initialize( ) -> utils::Result< void >
+auto Device::create( PhysicalDevice physical_device ) -> utils::Result< Device >
 {
-    if ( this->is_initialized( ) )
-    {
-        return utils::success( );
-    }
-    LTB_CHECK_VALID( physical_device_.is_initialized( ) );
-
-    auto const& settings = physical_device_.settings( );
+    auto const& settings = physical_device.settings( );
 
     auto const queue_priorities = std::vector{ 1.0f };
 
     auto const queue_create_infos
-        = physical_device_.unique_queue_families( )
+        = physical_device.unique_queue_families( )
         | std::views::transform( CreateDeviceQueueCreateInfo{ queue_priorities } )
         | std::ranges::to< std::vector >( );
 
@@ -72,7 +74,7 @@ auto Device::initialize( ) -> utils::Result< void >
 
     // Compare names by value; the extension list may hold different copies of the string.
     auto const fifo_latest_ready_extension_enabled = std::ranges::
-        any_of( physical_device_.extensions( ), []( char const* const extension ) -> bool {
+        any_of( physical_device.extensions( ), []( char const* const extension ) -> bool {
             return std::string_view{ extension }
                 == VK_KHR_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME;
         } );
@@ -81,7 +83,7 @@ auto Device::initialize( ) -> utils::Result< void >
     auto fifo_latest_ready_supported = false;
     if ( fifo_latest_ready_extension_enabled )
     {
-        auto const features = physical_device_.get( )
+        auto const features = physical_device.get( )
                                   .getFeatures2<
                                       vk::PhysicalDeviceFeatures2,
                                       vk::PhysicalDevicePresentModeFifoLatestReadyFeaturesKHR >( );
@@ -106,24 +108,22 @@ auto Device::initialize( ) -> utils::Result< void >
 
     auto const create_info = vk::DeviceCreateInfo{ }
                                  .setQueueCreateInfos( queue_create_infos )
-                                 .setPEnabledExtensionNames( physical_device_.extensions( ) )
+                                 .setPEnabledExtensionNames( physical_device.extensions( ) )
                                  .setPNext( device_features_2 );
 
-    VK_CHECK( auto device, physical_device_.get( ).createDeviceUnique( create_info ) );
+    VK_CHECK( auto device, physical_device.get( ).createDeviceUnique( create_info ) );
     spdlog::debug( "vk::createDeviceUnique()" );
 
-    device_                    = std::move( device );
-    fifo_latest_ready_enabled_ = fifo_latest_ready_supported;
-    queues_                    = physical_device_.queue_families( )
-                               | std::ranges::views::transform( MakeQueuePair{ device_ } )
-                               | std::ranges::to< QueueMap >( );
+    auto queues = physical_device.queue_families( )
+                | std::ranges::views::transform( MakeQueuePair{ device } )
+                | std::ranges::to< QueueMap >( );
 
-    return utils::success( );
-}
-
-auto Device::is_initialized( ) const -> bool
-{
-    return nullptr != device_.get( );
+    return Device{
+        std::move( physical_device ),
+        std::move( device ),
+        std::move( queues ),
+        fifo_latest_ready_supported,
+    };
 }
 
 auto Device::get( ) const -> vk::Device const&

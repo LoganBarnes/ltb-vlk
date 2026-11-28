@@ -19,22 +19,21 @@ struct DescriptorSetLayoutSettings
 class DescriptorSetLayout
 {
 public:
-    explicit( false ) DescriptorSetLayout( Device& device );
-
-    auto initialize( DescriptorSetLayoutSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create( Device const& device, DescriptorSetLayoutSettings settings )
+        -> utils::Result< DescriptorSetLayout >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::DescriptorSetLayout const&;
     auto get( ) -> vk::DescriptorSetLayout&;
 
 private:
-    Device& device_;
+    DescriptorSetLayout(
+        DescriptorSetLayoutSettings   settings,
+        vk::UniqueDescriptorSetLayout descriptor_set_layout
+    );
 
-    DescriptorSetLayoutSettings   settings_              = { };
-    vk::UniqueDescriptorSetLayout descriptor_set_layout_ = { };
+    DescriptorSetLayoutSettings   settings_;
+    vk::UniqueDescriptorSetLayout descriptor_set_layout_;
 };
 
 } // namespace ltb::vlk

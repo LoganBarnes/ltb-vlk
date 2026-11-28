@@ -14,18 +14,16 @@ ExternalGlfwWindow::ExternalGlfwWindow( GLFWwindow* const window )
 {
 }
 
-auto ExternalGlfwWindow::is_initialized( ) const -> bool
+auto ExternalGlfwWindow::create( GLFWwindow* const window ) -> utils::Result< ExternalGlfwWindow >
 {
-    return nullptr != window_;
+    LTB_CHECK_VALID( nullptr != window );
+    return ExternalGlfwWindow{ window };
 }
 
 auto ExternalGlfwWindow::framebuffer_size( ) const -> glm::ivec2
 {
     auto size = glm::ivec2{ 0, 0 };
-    if ( is_initialized( ) )
-    {
-        ::glfwGetFramebufferSize( window_, &size.x, &size.y );
-    }
+    ::glfwGetFramebufferSize( window_, &size.x, &size.y );
     return size;
 }
 

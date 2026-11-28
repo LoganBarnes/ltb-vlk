@@ -28,27 +28,21 @@ struct ImageViewSettings
 class ImageView
 {
 public:
-    explicit( false ) ImageView( Device& device );
-
-    auto initialize( ImageViewSettings settings ) -> utils::Result< void >;
-
-    [[nodiscard( "Const getter" )]]
-    auto is_initialized( ) const -> bool;
+    static auto create( Device const& device, ImageViewSettings settings )
+        -> utils::Result< ImageView >;
 
     [[nodiscard( "Const getter" )]]
     auto get( ) const -> vk::ImageView const&;
     auto get( ) -> vk::ImageView&;
 
-    auto reset( ) -> void;
-
     [[nodiscard( "Const getter" )]]
     auto settings( ) const -> ImageViewSettings const&;
 
 private:
-    Device& device_;
+    ImageView( ImageViewSettings settings, vk::UniqueImageView image_view );
 
-    ImageViewSettings   settings_   = { };
-    vk::UniqueImageView image_view_ = { };
+    ImageViewSettings   settings_;
+    vk::UniqueImageView image_view_;
 };
 
 } // namespace ltb::vlk
