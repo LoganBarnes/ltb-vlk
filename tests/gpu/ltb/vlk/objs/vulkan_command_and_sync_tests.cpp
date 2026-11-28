@@ -9,6 +9,9 @@
 #include "ltb/vlk/headless_surface_window.hpp"
 #include "ltb/vlk/objs/vulkan_presentation.hpp"
 
+// standard
+#include <algorithm>
+
 namespace ltb::vlk
 {
 namespace
@@ -242,6 +245,96 @@ TEST_F( RenderFrameTest, RendersAndPresentsFrames )
     EXPECT_EQ( window_gpu->device( ).get( ).waitIdle( ), vk::Result::eSuccess );
 }
 
+/// \brief Fails the frames whose number is in `frames_to_fail`, and records the others.
+struct RecordOrFail
+{
+    objs::VulkanPresentation& presentation;
+    std::vector< uint32 >     frames_to_fail;
+    uint32&                   frames_started;
+    uint32&                   frames_recorded;
+
+    auto operator( )( objs::FrameInfo const& frame ) const -> utils::Result< void >
+    {
+        auto const frame_number = frames_started++;
+        if ( std::ranges::find( frames_to_fail, frame_number ) != frames_to_fail.end( ) )
+        {
+            return LTB_MAKE_UNEXPECTED_ERROR( "frame {} failed", frame_number );
+        }
+        return RecordRenderPass{ presentation, frames_recorded }( frame );
+    }
+};
+
+TEST_F( RenderFrameTest, KeepsRenderingAfterAFrameFails )
+{
+    auto const window = HeadlessSurfaceWindow{ };
+
+    auto const window_gpu = objs::VulkanGpu::create( window );
+    ASSERT_TRUE( window_gpu.has_value( ) ) << window_gpu.error( ).error_message( );
+    auto presentation = objs::VulkanPresentation::
+        create( *window_gpu, { .render_pass = render_pass_settings_2d( vk::Format::eUndefined ) } );
+    ASSERT_TRUE( presentation.has_value( ) ) << presentation.error( ).error_message( );
+
+    auto const image_count  = static_cast< uint32 >( presentation->swapchain( ).images( ).size( ) );
+    auto       cmd_and_sync = create_command_and_sync( *window_gpu, image_count );
+    ASSERT_TRUE( cmd_and_sync.has_value( ) ) << cmd_and_sync.error( ).error_message( );
+
+    auto const settings = objs::RenderFrameSettings{
+        .submit_queue  = graphics_queue( *window_gpu ),
+        .present_queue = window_gpu->device( ).queues( ).at( QueueType::Surface ),
+    };
+
+    auto frames_started  = 0U;
+    auto frames_recorded = 0U;
+    auto failures_seen   = 0U;
+    auto rebuilds        = 0U;
+
+    // Fail often enough that every frame slot is abandoned at least once, including two
+    // failures in a row.
+    auto const recorder = RecordOrFail{
+        presentation.value( ),
+        { 1U, 4U, 5U, 9U },
+        frames_started,
+        frames_recorded,
+    };
+
+    constexpr auto calls = 30U;
+    for ( auto i = 0U; i < calls; ++i )
+    {
+        auto const started_before = frames_started;
+        auto const slot_before    = cmd_and_sync->frame_index( );
+
+        auto const status
+            = cmd_and_sync->render_frame( presentation->swapchain( ), settings, recorder );
+
+        if ( !status.has_value( ) )
+        {
+            ++failures_seen;
+            EXPECT_EQ( cmd_and_sync->frame_index( ), slot_before ) << "the slot is used again";
+
+            // Until the swapchain is rebuilt it is refused, without calling the recorder.
+            auto const refused
+                = cmd_and_sync->render_frame( presentation->swapchain( ), settings, recorder );
+            ASSERT_TRUE( refused.has_value( ) ) << refused.error( ).error_message( );
+            EXPECT_EQ( refused.value( ), objs::SwapchainStatus::NeedsRebuild );
+            EXPECT_EQ( frames_started, started_before + 1U );
+
+            auto const rebuilt
+                = presentation->rebuild( *window_gpu, { .rebuild = objs::Rebuild::Always } );
+            ASSERT_TRUE( rebuilt.has_value( ) ) << rebuilt.error( ).error_message( );
+            ++rebuilds;
+            continue;
+        }
+        EXPECT_EQ( status.value( ), objs::SwapchainStatus::UpToDate ) << "call " << i;
+    }
+
+    EXPECT_EQ( failures_seen, 4U );
+    EXPECT_EQ( rebuilds, 4U );
+    EXPECT_EQ( frames_recorded, calls - 4U );
+
+    // The GPU has to be done before the objects above are destroyed.
+    EXPECT_EQ( window_gpu->device( ).get( ).waitIdle( ), vk::Result::eSuccess );
+}
+
 TEST_F( RenderFrameTest, RenderFrameNeedsBothQueues )
 {
     auto const window = HeadlessSurfaceWindow{ };
@@ -254,14 +347,26 @@ TEST_F( RenderFrameTest, RenderFrameNeedsBothQueues )
     auto cmd_and_sync = create_command_and_sync( *window_gpu, 0U );
     ASSERT_TRUE( cmd_and_sync.has_value( ) ) << cmd_and_sync.error( ).error_message( );
 
-    auto frames_recorded = 0U;
-    EXPECT_FALSE( cmd_and_sync
-                      ->render_frame(
-                          presentation->swapchain( ),
-                          { },
-                          RecordRenderPass{ presentation.value( ), frames_recorded }
-                      )
-                      .has_value( ) );
+    auto       frames_recorded = 0U;
+    auto const recorder        = RecordRenderPass{ presentation.value( ), frames_recorded };
+
+    EXPECT_FALSE(
+        cmd_and_sync->render_frame( presentation->swapchain( ), { }, recorder ).has_value( )
+    );
+    EXPECT_EQ( frames_recorded, 0U );
+
+    // No image was acquired for the mistake, so nothing has to be rebuilt.
+    auto const status = cmd_and_sync->render_frame(
+        presentation->swapchain( ),
+        {
+            .submit_queue  = graphics_queue( *window_gpu ),
+            .present_queue = window_gpu->device( ).queues( ).at( QueueType::Surface ),
+        },
+        recorder
+    );
+    ASSERT_TRUE( status.has_value( ) ) << status.error( ).error_message( );
+    EXPECT_EQ( status.value( ), objs::SwapchainStatus::UpToDate );
+    EXPECT_EQ( frames_recorded, 1U );
 
     EXPECT_EQ( window_gpu->device( ).get( ).waitIdle( ), vk::Result::eSuccess );
 }
