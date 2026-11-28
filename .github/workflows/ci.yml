@@ -18,8 +18,10 @@ env:
   VULKAN_SDK_VERSION: 1.4.357.1
 
 jobs:
+  # Each build configuration is its own job, so they build at the same time instead of one
+  # after another.
   build-and-test:
-    name: ${{ matrix.compiler.name }}
+    name: ${{ matrix.compiler.name }} (${{ matrix.config.name }})
     runs-on: ubuntu-24.04
 
     strategy:
@@ -28,14 +30,45 @@ jobs:
         compiler:
           - { name: gcc-14, cc: gcc-14, cxx: g++-14 }
           # Clang 19 is the first that can use libstdc++'s std::expected.
-          # llvm-19 has the coverage tools (llvm-profdata-19 and llvm-cov-19).
-          - { name: clang-19, cc: clang-19, cxx: clang++-19, packages: clang-19 llvm-19, coverage: true }
+          - { name: clang-19, cc: clang-19, cxx: clang++-19, packages: clang-19 }
+        config:
+          - name: full
+            cmake-args: >-
+              -DLTB_VLK_USE_STRICT_FLAGS=ON
+              -DLTB_VLK_BUILD_EXAMPLES=ON
+              -DLTB_VLK_BUILD_TESTS=ON
+          # The configuration a host project with its own window, ImGui and shaders uses.
+          - name: no-gui
+            cmake-args: >-
+              -DLTB_VLK_USE_STRICT_FLAGS=ON
+              -DLTB_VLK_BUILD_GUI=OFF
+              -DLTB_VLK_BUILD_EXAMPLES=OFF
+              -DLTB_VLK_BUILD_TESTS=ON
+        include:
+          # How much of the library the tests cover. Measured in one job only (it needs
+          # Clang's coverage tools), so code for other platforms shows as uncovered.
+          # llvm-19 has the coverage tools (llvm-profdata-19 and llvm-cov-19), and
+          # libclang-rt-19-dev the profiling runtime -fprofile-instr-generate links against.
+          - compiler:
+              { name: clang-19, cc: clang-19, cxx: clang++-19, packages: clang-19 llvm-19 libclang-rt-19-dev }
+            config:
+              name: coverage
+              coverage: true
+              cmake-args: >-
+                -DLTB_VLK_COVERAGE=ON
+                -DLTB_VLK_BUILD_TESTS=ON
 
     env:
       CC: ${{ matrix.compiler.cc }}
       CXX: ${{ matrix.compiler.cxx }}
       CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
       VULKAN_SDK_DIR: ${{ github.workspace }}/.vulkan-sdk
+      # The CPM cache only keeps the dependencies' sources. ccache keeps their compiled
+      # objects (and the project's), so unchanged files aren't recompiled each run.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
 
     steps:
       - uses: actions/checkout@v7
@@ -47,6 +80,7 @@ jobs:
           # software Vulkan driver the GPU tests run on.
           sudo apt-get install -y --no-install-recommends \
             ninja-build \
+            ccache \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxkbcommon-dev \
             libgl-dev \
             libtbb-dev \
@@ -97,93 +131,95 @@ jobs:
           path: ${{ env.CPM_SOURCE_CACHE }}
           key: cpm-${{ hashFiles('cmake/ThirdParty.cmake', 'cmake/CPM.cmake') }}
 
+      # A new cache is saved every run (cache entries can't be updated), and restored from
+      # the most recent one for the same compiler and configuration.
+      - name: Cache compiled objects
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ matrix.compiler.name }}-${{ matrix.config.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.compiler.name }}-${{ matrix.config.name }}-
+
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
-          -DLTB_VLK_USE_STRICT_FLAGS=ON
-          -DLTB_VLK_BUILD_EXAMPLES=ON
-          -DLTB_VLK_BUILD_TESTS=ON
+          ${{ matrix.config.cmake-args }}
 
       - name: Build
-        run: cmake --build build
+        run: |
+          ccache --zero-stats
+          cmake --build build
+          ccache --show-stats
 
       - name: Test
+        if: ${{ !matrix.config.coverage }}
         run: .github/scripts/run-tests.sh build
 
-      # The configuration a host project with its own window, ImGui and shaders uses.
-      - name: Configure without the GUI or examples
-        run: >
-          cmake -S . -B build-no-gui -G Ninja
-          -DCMAKE_BUILD_TYPE=Debug
-          -DLTB_VLK_USE_STRICT_FLAGS=ON
-          -DLTB_VLK_BUILD_GUI=OFF
-          -DLTB_VLK_BUILD_EXAMPLES=OFF
-          -DLTB_VLK_BUILD_TESTS=ON
-
-      - name: Build without the GUI or examples
-        run: cmake --build build-no-gui
-
-      - name: Test without the GUI or examples
-        run: .github/scripts/run-tests.sh build-no-gui
-
-      # How much of the library the tests cover. Measured in one job only (it needs Clang's
-      # coverage tools), so code for other platforms shows as uncovered.
-      - name: Configure for coverage
-        if: matrix.compiler.coverage
-        run: >
-          cmake -S . -B build-coverage -G Ninja
-          -DCMAKE_BUILD_TYPE=Debug
-          -DLTB_VLK_COVERAGE=ON
-          -DLTB_VLK_BUILD_TESTS=ON
-
-      - name: Build for coverage
-        if: matrix.compiler.coverage
-        run: cmake --build build-coverage
-
       - name: Measure coverage
-        if: matrix.compiler.coverage
+        if: matrix.config.coverage
         env:
           LLVM_PROFDATA: llvm-profdata-19
           LLVM_COV: llvm-cov-19
         run: |
-          scripts/coverage.sh build-coverage
+          scripts/coverage.sh build
           {
             echo "## Test coverage (Linux)"
             echo
             echo '```'
             # The column headings and the totals. The artifact has the per-file numbers.
-            sed -n '1,2p' build-coverage/coverage/summary.txt
-            grep '^TOTAL' build-coverage/coverage/summary.txt
+            sed -n '1,2p' build/coverage/summary.txt
+            grep '^TOTAL' build/coverage/summary.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the coverage report
-        if: matrix.compiler.coverage
+        if: matrix.config.coverage
         uses: actions/upload-artifact@v7
         with:
           name: coverage-report
           path: |
-            build-coverage/coverage/html
-            build-coverage/coverage/summary.txt
+            build/coverage/html
+            build/coverage/summary.txt
 
       - name: Upload coverage to Codecov
-        if: matrix.compiler.coverage
+        if: matrix.config.coverage
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: build-coverage/coverage/coverage.lcov
+          files: build/coverage/coverage.lcov
           disable_search: true
           # Coverage is a report, not a gate: an upload problem shouldn't fail the build.
           fail_ci_if_error: false
 
   macos:
-    name: macos-apple-clang
+    name: macos-apple-clang (${{ matrix.config.name }})
     # Apple Silicon. Its virtual GPU runs Metal, so MoltenVK can run the GPU tests.
     runs-on: macos-26
 
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same configurations as the Linux job, apart from coverage.
+        config:
+          - name: full
+            cmake-args: >-
+              -DLTB_VLK_USE_STRICT_FLAGS=ON
+              -DLTB_VLK_BUILD_EXAMPLES=ON
+              -DLTB_VLK_BUILD_TESTS=ON
+          - name: no-gui
+            cmake-args: >-
+              -DLTB_VLK_USE_STRICT_FLAGS=ON
+              -DLTB_VLK_BUILD_GUI=OFF
+              -DLTB_VLK_BUILD_EXAMPLES=OFF
+              -DLTB_VLK_BUILD_TESTS=ON
+
     env:
       CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
 
     steps:
       - uses: actions/checkout@v7
@@ -192,7 +228,7 @@ jobs:
         run: |
           # MoltenVK, the loader, headers, glslc (shaderc) and the validation layer, instead
           # of the LunarG SDK installer.
-          brew install ninja molten-vk vulkan-loader vulkan-headers shaderc vulkan-validationlayers
+          brew install ninja ccache molten-vk vulkan-loader vulkan-headers shaderc vulkan-validationlayers
 
       - name: Set up Vulkan environment
         run: |
@@ -224,34 +260,25 @@ jobs:
           path: ${{ env.CPM_SOURCE_CACHE }}
           key: cpm-macos-${{ hashFiles('cmake/ThirdParty.cmake', 'cmake/CPM.cmake') }}
 
+      - name: Cache compiled objects
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-macos-${{ matrix.config.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-macos-${{ matrix.config.name }}-
+
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_PREFIX_PATH="$(brew --prefix)"
-          -DLTB_VLK_USE_STRICT_FLAGS=ON
-          -DLTB_VLK_BUILD_EXAMPLES=ON
-          -DLTB_VLK_BUILD_TESTS=ON
+          ${{ matrix.config.cmake-args }}
 
       - name: Build
-        run: cmake --build build
+        run: |
+          ccache --zero-stats
+          cmake --build build
+          ccache --show-stats
 
       - name: Test
         run: .github/scripts/run-tests.sh build
-
-      # The configuration a host project with its own window, ImGui and shaders uses.
-      - name: Configure without the GUI or examples
-        run: >
-          cmake -S . -B build-no-gui -G Ninja
-          -DCMAKE_BUILD_TYPE=Debug
-          -DCMAKE_PREFIX_PATH="$(brew --prefix)"
-          -DLTB_VLK_USE_STRICT_FLAGS=ON
-          -DLTB_VLK_BUILD_GUI=OFF
-          -DLTB_VLK_BUILD_EXAMPLES=OFF
-          -DLTB_VLK_BUILD_TESTS=ON
-
-      - name: Build without the GUI or examples
-        run: cmake --build build-no-gui
-
-      - name: Test without the GUI or examples
-        run: .github/scripts/run-tests.sh build-no-gui
