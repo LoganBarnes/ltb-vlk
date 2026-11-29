@@ -13,9 +13,12 @@ Some concepts we should strive for in this project.
 ## Loose Preferences
 
 - Almost always auto.
-- Functors over lambdas to avoid capture bugs. Short non-capturing lambdas used once are fine and they can be used in tests if they are simple and readable.
+- Functors over lambdas to avoid capture bugs. Short non-capturing lambdas used once are fine and they can be used in
+  tests if they are simple and readable.
 - std algorithms or ranges over loops, unless the loop index itself means something (e.g. a heading mark every 5
   degrees).
+- Hide away platform-specific code behind a common interface, and use the interface in the rest of the code. Files (and
+  specifically headers) should not be filled with platform `#ifdef` blocks when possible.
 
 ## Concepts
 
@@ -36,7 +39,10 @@ Some concepts we should strive for in this project.
 - **Simplicity**: Code should be as simple as possible. It should not have unnecessary features or complexity. Delete
   code that nothing uses instead of keeping it compiling, and don't add an option or an overload until something
   needs it.
-- **RAII**: Users should not be required to call `cleanup` or `close` or `finish_frame()` type functions. As much as possible, scoped objects should be used to manage that kind of functionality. This includes GPU/GUI tasks that need to be completed after some app specific functionality. If this introduces excessive complexity or confusing code, a closing function is acceptable and the results of not calling that function should be well defined and documented.
+- **RAII**: Users should not be required to call `cleanup` or `close` or `finish_frame()` type functions. As much as
+  possible, scoped objects should be used to manage that kind of functionality. This includes GPU/GUI tasks that need to
+  be completed after some app specific functionality. If this introduces excessive complexity or confusing code, a
+  closing function is acceptable and the results of not calling that function should be well-defined and documented.
 - **Platforms**: Linux, macOS and Windows all have to work. Linux (GCC and Clang) and macOS (Apple Clang) are built
   and tested by CI on every push. Windows (MSVC) isn't in CI, so a change to platform-specific code or to the build
   needs a manual build and test run there before it is called done. Say so when that hasn't happened.
