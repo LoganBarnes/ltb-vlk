@@ -13,7 +13,10 @@
 
 // standard
 #include <algorithm>
+#include <functional>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace ltb::vlk
@@ -23,12 +26,22 @@ namespace
 
 struct Fault
 {
-    std::string function       = { };
-    VkResult    result         = VK_SUCCESS;
-    uint32      calls_to_allow = 0U;
-    uint32      calls_to_fail  = 0U;
-    bool        call_anyway    = false;
-    uint32      times_failed   = 0U;
+    VkResult result         = VK_SUCCESS;
+    uint32   calls_to_allow = 0U;
+    uint32   calls_to_fail  = 0U;
+    bool     call_anyway    = false;
+    uint32   times_failed   = 0U;
+};
+
+/// \brief Lets `active_faults()` be searched with a `std::string_view`.
+struct StringHash
+{
+    using is_transparent = void;
+
+    auto operator( )( std::string_view const text ) const -> std::size_t
+    {
+        return std::hash< std::string_view >{ }( text );
+    }
 };
 
 struct Injection
@@ -37,11 +50,13 @@ struct Injection
     bool     call_anyway = false;
 };
 
-/// \brief The active fault, if any. Only one at a time.
-auto active_fault( ) -> std::optional< Fault >&
+using Faults = std::unordered_map< std::string, Fault, StringHash, std::equal_to<> >;
+
+/// \brief The active faults, by function name. One per function at a time.
+auto active_faults( ) -> Faults&
 {
-    static auto fault = std::optional< Fault >{ };
-    return fault;
+    static auto faults = Faults{ };
+    return faults;
 }
 
 /// \brief The device each queue came from (see the `vkGetDeviceQueue` replacement).
@@ -54,22 +69,23 @@ auto queue_devices( ) -> std::unordered_map< VkQueue, VkDevice >&
 /// \brief What to do instead of only calling `function`, if it should fail now.
 auto injection( std::string_view const function ) -> std::optional< Injection >
 {
-    auto& fault = active_fault( );
-    if ( !fault.has_value( ) || ( fault->function != function ) )
+    auto& faults = active_faults( );
+    auto  fault  = faults.find( function );
+    if ( fault == faults.end( ) )
     {
         return std::nullopt;
     }
-    if ( fault->calls_to_allow > 0U )
+    if ( fault->second.calls_to_allow > 0U )
     {
-        --fault->calls_to_allow;
+        --fault->second.calls_to_allow;
         return std::nullopt;
     }
-    if ( fault->times_failed >= fault->calls_to_fail )
+    if ( fault->second.times_failed >= fault->second.calls_to_fail )
     {
         return std::nullopt;
     }
-    ++fault->times_failed;
-    return Injection{ .result = fault->result, .call_anyway = fault->call_anyway };
+    ++fault->second.times_failed;
+    return Injection{ .result = fault->second.result, .call_anyway = fault->second.call_anyway };
 }
 
 /// \brief Returns the injected result, or calls the real function, which is found through
@@ -118,25 +134,35 @@ FailVulkanCall::FailVulkanCall(
     auto const& supported = supported_functions( );
     EXPECT_TRUE( std::ranges::find( supported, function ) != supported.end( ) )
         << function << " has no replacement in fail_vulkan_call.cpp, so it can't be made to fail";
-    EXPECT_FALSE( active_fault( ).has_value( ) ) << "only one FailVulkanCall can exist at a time";
-
-    active_fault( ) = Fault{
-        .function       = std::string{ function },
-        .result         = static_cast< VkResult >( settings.result ),
-        .calls_to_allow = settings.calls_to_allow,
-        .calls_to_fail  = settings.calls_to_fail,
-        .call_anyway    = settings.call_real_function,
-    };
+    auto [ fault, added ] = active_faults( ).try_emplace(
+        std::string{ function },
+        Fault{
+            .result         = static_cast< VkResult >( settings.result ),
+            .calls_to_allow = settings.calls_to_allow,
+            .calls_to_fail  = settings.calls_to_fail,
+            .call_anyway    = settings.call_real_function,
+        }
+    );
+    EXPECT_TRUE( added ) << "only one FailVulkanCall per function can exist at a time";
+    if ( added )
+    {
+        function_ = fault->first;
+    }
 }
 
 FailVulkanCall::~FailVulkanCall( )
 {
-    active_fault( ).reset( );
+    if ( !function_.empty( ) )
+    {
+        active_faults( ).erase( function_ );
+    }
 }
 
 auto FailVulkanCall::times_failed( ) const -> uint32
 {
-    return active_fault( ).has_value( ) ? active_fault( )->times_failed : 0U;
+    auto const& faults = active_faults( );
+    auto const  fault  = faults.find( function_ );
+    return ( fault != faults.end( ) ) ? fault->second.times_failed : 0U;
 }
 
 auto FailVulkanCall::supported_functions( ) -> std::vector< std::string > const&
@@ -147,6 +173,7 @@ auto FailVulkanCall::supported_functions( ) -> std::vector< std::string > const&
         "vkAllocateMemory",
         "vkBindBufferMemory",
         "vkMapMemory",
+        "vkCreateSwapchainKHR",
         "vkAcquireNextImageKHR",
         "vkQueueSubmit",
         "vkQueuePresentKHR",
@@ -211,6 +238,22 @@ extern "C"
     {
         return ltb::vlk::fail_or_forward<
             PFN_vkMapMemory >( "vkMapMemory", device, memory, offset, size, flags, data );
+    }
+
+    VKAPI_ATTR auto VKAPI_CALL vkCreateSwapchainKHR(
+        VkDevice const                        device,
+        VkSwapchainCreateInfoKHR const* const create_info,
+        VkAllocationCallbacks const* const    allocator,
+        VkSwapchainKHR* const                 swapchain
+    ) -> VkResult
+    {
+        return ltb::vlk::fail_or_forward< PFN_vkCreateSwapchainKHR >(
+            "vkCreateSwapchainKHR",
+            device,
+            create_info,
+            allocator,
+            swapchain
+        );
     }
 
     VKAPI_ATTR auto VKAPI_CALL vkAcquireNextImageKHR(
@@ -373,9 +416,8 @@ extern "C"
             ::vkGetDeviceProcAddr( device, "vkGetDeviceQueue" )
         );
 #else
-        static auto const function = reinterpret_cast< PFN_vkGetDeviceQueue >(
-            ::dlsym( RTLD_NEXT, "vkGetDeviceQueue" )
-        );
+        static auto const function
+            = reinterpret_cast< PFN_vkGetDeviceQueue >( ::dlsym( RTLD_NEXT, "vkGetDeviceQueue" ) );
 #endif
         if ( nullptr == function )
         {

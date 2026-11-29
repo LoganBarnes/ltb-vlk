@@ -134,6 +134,11 @@ public:
     /// After the rebuild, frames run normally again, in the same frame slot. If the
     /// cleanup after a failure fails as well (e.g. the queue keeps refusing work), the
     /// next call finishes it first, and returns the error if it fails again.
+    ///
+    /// A lost device can't be recovered from here. Its error has the kind
+    /// `utils::Error::Kind::DeviceLost`. Nothing created from the device works again, so
+    /// stop rendering (usually by exiting, so the app is restarted). See
+    /// `tests/gpu/ltb/vlk/recovery_demo_tests.cpp`.
     template < RecordsFrame Record >
     auto
     render_frame( Swapchain const& swapchain, RenderFrameSettings const& settings, Record&& record )

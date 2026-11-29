@@ -204,7 +204,11 @@ auto DeviceMemory::export_fd( vk::ExternalMemoryHandleTypeFlagBits const type ) 
     ) };
     if ( vk::Result::eSuccess != result )
     {
-        return LTB_MAKE_UNEXPECTED_ERROR( "vkGetMemoryFdKHR failed: {}", vk::to_string( result ) );
+        return LTB_MAKE_UNEXPECTED_VULKAN_ERROR(
+            result,
+            "vkGetMemoryFdKHR failed: {}",
+            vk::to_string( result )
+        );
     }
     return fd;
 }

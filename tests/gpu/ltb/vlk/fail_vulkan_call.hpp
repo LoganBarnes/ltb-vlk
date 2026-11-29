@@ -52,8 +52,8 @@ struct FailVulkanCallSettings
 /// `vkGetDeviceQueue` is replaced too, to remember which device each queue came from.
 ///
 /// Limits: only the functions in `supported_functions()` can fail (the constructor
-/// asserts on any other name), only one fault can be active at a time, and it isn't
-/// thread safe.
+/// asserts on any other name), only one fault per function can be active at a time, and
+/// it isn't thread safe.
 class FailVulkanCall
 {
 public:
@@ -73,6 +73,10 @@ public:
     /// \brief The Vulkan functions that can be made to fail.
     [[nodiscard( "Const getter" )]]
     static auto supported_functions( ) -> std::vector< std::string > const&;
+
+private:
+    /// \brief The function this object makes fail. Empty if another one already did.
+    std::string function_ = { };
 };
 
 } // namespace ltb::vlk

@@ -57,8 +57,23 @@ public:
         Warning,
     };
 
+    /// \brief What failed, for the failures a caller has to handle differently.
+    enum class Kind
+    {
+        General,
+
+        /// \brief The GPU device was lost (`VK_ERROR_DEVICE_LOST`). Nothing created from it
+        ///        works again. Usually the app should stop and exit, so it is restarted.
+        DeviceLost,
+    };
+
     Error( ) = delete;
-    explicit Error( SourceLocation source_location, Severity severity, std::string error_message );
+    explicit Error(
+        SourceLocation source_location,
+        Severity       severity,
+        std::string    error_message,
+        Kind           kind = Kind::General
+    );
     virtual ~Error( );
 
     // default copy
@@ -70,6 +85,7 @@ public:
     auto operator=( Error&& ) noexcept -> Error& = default;
 
     [[nodiscard]] auto severity( ) const -> Severity const&;
+    [[nodiscard]] auto kind( ) const -> Kind const&;
     [[nodiscard]] auto error_message( ) const -> std::string const&;
     [[nodiscard]] auto debug_error_message( ) const -> std::string const&;
     [[nodiscard]] auto source_location( ) const -> SourceLocation const&;
@@ -82,6 +98,7 @@ public:
 private:
     SourceLocation source_location_; ///< File and line number where error was created
     Severity       severity_; ///< The type of error (warning or error)
+    Kind           kind_; ///< What failed, if a caller has to handle it differently
     std::string    error_message_; ///< The error message
     std::string
         debug_message_; ///< Error message with file and line number "[file:line] error message"

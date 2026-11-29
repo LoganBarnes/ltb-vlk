@@ -137,7 +137,8 @@ auto VulkanCommandAndSync::start_frame(
     if ( image_index_result.result != vk::Result::eSuboptimalKHR
          && image_index_result.result != vk::Result::eSuccess )
     {
-        return LTB_MAKE_UNEXPECTED_ERROR(
+        return LTB_MAKE_UNEXPECTED_VULKAN_ERROR(
+            image_index_result.result,
             "acquireNextImageKHR failed: {}",
             vk::to_string( image_index_result.result )
         );
@@ -303,7 +304,8 @@ auto VulkanCommandAndSync::wait_for_unwaited_semaphores( vk::Queue const& submit
     if ( auto const result = submit_queue.submit( submit_info, nullptr );
          vk::Result::eSuccess != result )
     {
-        return LTB_MAKE_UNEXPECTED_ERROR(
+        return LTB_MAKE_UNEXPECTED_VULKAN_ERROR(
+            result,
             "Could not reset the semaphores of an abandoned frame (submitting a batch that "
             "waits for them failed: {})",
             vk::to_string( result )
@@ -370,7 +372,8 @@ auto VulkanCommandAndSync::submit(
     {
         // A failed submission leaves the fence as it was: reset, with nothing to signal it.
         fence_reset_without_submit_ = true;
-        return LTB_MAKE_UNEXPECTED_ERROR(
+        return LTB_MAKE_UNEXPECTED_VULKAN_ERROR(
+            result,
             "Submitting frame slot {}'s commands to the queue failed: {}",
             frame.frame_index,
             vk::to_string( result )
@@ -401,9 +404,15 @@ auto VulkanCommandAndSync::present_frame(
         case eSuboptimalKHR:
             // Swapchain needs to be recreated. Not a real error.
             return SwapchainStatus::NeedsRebuild;
-        default:
-            VK_CHECK( present_result );
+        case eSuccess:
             break;
+        default:
+            return LTB_MAKE_UNEXPECTED_VULKAN_ERROR(
+                present_result,
+                "Presenting swapchain image {} failed: {}",
+                frame.image_index,
+                vk::to_string( present_result )
+            );
     }
 
     return SwapchainStatus::UpToDate;
