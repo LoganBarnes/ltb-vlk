@@ -19,8 +19,8 @@ function(ltb_vlk_add_test_suite directory label)
     ${CMAKE_CURRENT_LIST_DIR}/${directory}/*.cpp
   )
   if (NOT LTB_VLK_BUILD_GUI)
-    # cam::Camera2d needs ImGui.
-    list(FILTER ${directory}_TEST_SOURCES EXCLUDE REGEX "/ltb/cam/")
+    # cam::Camera2d and everything in gui need ImGui.
+    list(FILTER ${directory}_TEST_SOURCES EXCLUDE REGEX "/ltb/(cam|gui)/")
   endif ()
 
   set(target ltb_vlk_${directory}_tests)
@@ -61,6 +61,46 @@ endfunction()
 
 ltb_vlk_add_test_suite(unit unit)
 ltb_vlk_add_test_suite(gpu gpu)
+
+# Shaders only the GPU tests use. They are compiled into the build directory, and the
+# tests find them through `LTB_VLK_TEST_SPIRV_DIR`.
+file(
+  GLOB
+  ltb_vlk_test_shaders
+  CONFIGURE_DEPENDS
+  ${CMAKE_CURRENT_LIST_DIR}/gpu/shaders/*.vert
+  ${CMAKE_CURRENT_LIST_DIR}/gpu/shaders/*.frag
+  ${CMAKE_CURRENT_LIST_DIR}/gpu/shaders/*.comp
+)
+set(ltb_vlk_test_spirv_dir ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+set(ltb_vlk_test_spirv_files)
+foreach (shader_file ${ltb_vlk_test_shaders})
+  get_filename_component(shader_name ${shader_file} NAME)
+  set(spirv_file ${ltb_vlk_test_spirv_dir}/${shader_name}.spv)
+  add_custom_command(
+    OUTPUT
+    ${spirv_file}
+    COMMAND
+    ${CMAKE_COMMAND} -E make_directory ${ltb_vlk_test_spirv_dir}
+    COMMAND
+    $<TARGET_FILE:Vulkan::glslc> ${shader_file} -o ${spirv_file}
+    DEPENDS
+    ${shader_file}
+    VERBATIM
+  )
+  list(APPEND ltb_vlk_test_spirv_files ${spirv_file})
+endforeach ()
+add_custom_target(
+  ltb_vlk_test_spirv
+  DEPENDS
+  ${ltb_vlk_test_spirv_files}
+)
+add_dependencies(ltb_vlk_gpu_tests ltb_vlk_test_spirv)
+target_compile_definitions(
+  ltb_vlk_gpu_tests
+  PRIVATE
+  LTB_VLK_TEST_SPIRV_DIR="${ltb_vlk_test_spirv_dir}"
+)
 
 # `utils::Result` has to be used. Ignoring one is a warning, so this is only a compile
 # error (and only checked) when warnings are errors.

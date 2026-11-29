@@ -1,0 +1,25 @@
+#version 450
+
+// Multiplies the first `count` values in the buffer by `factor`.
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) buffer Values
+{
+    uint values[];
+};
+
+layout(push_constant) uniform Parameters
+{
+    uint count;
+    uint factor;
+} parameters;
+
+void main()
+{
+    uint index = gl_GlobalInvocationID.x;
+    if (index < parameters.count)
+    {
+        values[index] *= parameters.factor;
+    }
+}
