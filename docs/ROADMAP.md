@@ -128,10 +128,12 @@ cmake --build build-no-gui && ctest --test-dir build-no-gui
 
 ### Not verified
 
-- **Windows.** Last built and tested on 25 Nov 2026, before everything above.
-  `src/ltb/vlk/shared_image_win32.cpp` was changed without being compiled (twice; the
-  second time for `LTB_MAKE_UNEXPECTED_VULKAN_ERROR`), and the
-  `FailVulkanCall` link trick has never been tried with MSVC. There is no Windows CI job.
+- **Windows.** CI has a Windows job now (MSVC, lavapipe from mesa-dist-win). It builds
+  everything, including `shared_image_win32.cpp` and the `FailVulkanCall` link trick, and
+  runs every test except `SharedImageTest`, since lavapipe there has no
+  `VK_KHR_external_memory_win32`. So image sharing on Windows was last tested on a real
+  machine on 25 Nov 2026. The job's results after the `device-lost` merge weren't checked
+  from that session (`gh` isn't installed on the Mac); look at the first run.
 - **Linux**, for the frame changes: `render_frame`, `submit_frame` and the recovery path
   were only run on macOS. CI will show whether they pass on lavapipe.
 - **A suboptimal acquire.** `render_frame` keeps rendering and relies on the present also
@@ -156,11 +158,8 @@ robustness comes first.
    it. See "Lost devices and the recovery demo" above.
 4. ~~**An example that recovers.**~~ Done, as a test (`recovery_demo_tests.cpp`). The
    example apps still exit on any render error.
-5. **Windows.** Build and test on the Windows machine, then add a hosted `windows-latest`
-   CI job (build plus unit tests; the GPU tests need a software driver there). Write the
-   job from a session on that machine, where the steps can be tried locally. Worth doing
-   soon: `FailVulkanCall` now replaces fifteen Vulkan functions at link time, and that has
-   never been tried with MSVC.
+5. **Windows.** The CI job is done. Still to do on the Windows machine: run
+   `SharedImageTest` (CI can't), and check that Ctrl+C shuts `share-app` down cleanly.
 
 Smaller things:
 
@@ -176,7 +175,7 @@ Smaller things:
 
 | Branch | State |
 |:--|:--|
-| `main` | Everything in the handoff section above, on top of the November 2026 review fixes. CI builds with GCC 14 and Clang 19 on lavapipe (Linux) and Apple Clang on MoltenVK (macOS). The Windows backends were last built (MSVC 14.52, strict flags) and tested on Windows on 25 Nov 2026 (`windows-backend` merged at `352c491`). |
+| `main` | Everything in the handoff section above, on top of the November 2026 review fixes. CI builds with GCC 14 and Clang 19 on lavapipe (Linux) and Apple Clang on MoltenVK (macOS), and MSVC on lavapipe (Windows, without the image-sharing tests). The Windows backends were last built (MSVC 14.52, strict flags) and tested on Windows on 25 Nov 2026 (`windows-backend` merged at `352c491`). |
 
 ## 1. Windows backend (merged)
 
@@ -213,10 +212,9 @@ brace-initializing `std::string` from `vk::ArrayWrapper1D`), defining
 ### Still to do
 
 1. Check Ctrl+C shuts `share-app` down cleanly on Windows (only forced kills were tested).
-2. Add a Windows job to CI (MSVC, install the Vulkan SDK, run the unit tests). GitHub's
-   Windows runners have no GPU, so GPU tests will skip there unless a software driver such
-   as Mesa's lavapipe for Windows is installed. Whether lavapipe on Windows supports
-   `VK_KHR_external_memory_win32` hasn't been checked.
+2. ~~Add a Windows job to CI.~~ Done, with lavapipe from mesa-dist-win. Lavapipe on
+   Windows has no `VK_KHR_external_memory_win32`, so `SharedImageTest` only runs on a
+   real Windows machine.
 
 ### Things to watch
 
