@@ -79,7 +79,8 @@ auto export_memory( DeviceMemory const& memory ) -> utils::Result< ipc::NativeHa
     ) };
     if ( vk::Result::eSuccess != result )
     {
-        return LTB_MAKE_UNEXPECTED_ERROR(
+        return LTB_MAKE_UNEXPECTED_VULKAN_ERROR(
+            result,
             "vkGetMemoryWin32HandleKHR failed: {}",
             vk::to_string( result )
         );

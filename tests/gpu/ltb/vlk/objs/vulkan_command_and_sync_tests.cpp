@@ -580,6 +580,33 @@ struct SubmitFrame
     }
 };
 
+/// \brief A frame step that reports a lost device.
+class RenderFrameDeviceLostTest
+    : public RenderFrameTest
+    , public ::testing::WithParamInterface< char const* >
+{
+};
+
+// The device isn't really lost, so this only checks how the loss is reported.
+TEST_P( RenderFrameDeviceLostTest, ReportsALostDeviceAsSuch )
+{
+    auto       frames_recorded = 0U;
+    auto const recorder        = RecordRenderPass{ presentation( ), frames_recorded };
+
+    auto const fault  = FailVulkanCall{ GetParam( ), { .result = vk::Result::eErrorDeviceLost } };
+    auto const status = render( recorder );
+
+    ASSERT_FALSE( status.has_value( ) );
+    EXPECT_EQ( status.error( ).kind( ), utils::Error::Kind::DeviceLost )
+        << status.error( ).error_message( );
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    EveryFrameStep,
+    RenderFrameDeviceLostTest,
+    ::testing::Values( "vkAcquireNextImageKHR", "vkQueueSubmit", "vkQueuePresentKHR" )
+);
+
 TEST_F( VulkanCommandAndSyncTest, SubmitFrameKeepsWorkingAfterASubmitFails )
 {
     auto cmd_and_sync = create_command_and_sync( gpu( ), 0U );

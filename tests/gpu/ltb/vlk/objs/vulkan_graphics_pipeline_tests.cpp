@@ -8,6 +8,7 @@
 #include "ltb/vlk/headless_gpu_fixture.hpp"
 #include "ltb/vlk/objs/frame_info.hpp"
 #include "ltb/vlk/offscreen_target.hpp"
+#include "ltb/vlk/solid_color_pipeline.hpp"
 
 // standard
 #include <algorithm>
@@ -21,34 +22,10 @@ namespace
 
 constexpr auto target_extent = vk::Extent2D{ 16U, 8U };
 
-/// \brief A pipeline that fills the viewport with the color in a uniform buffer.
+/// \brief The settings most tests here use.
 auto solid_color_settings( ) -> objs::VulkanGraphicsPipelineSettings
 {
-    auto pipeline = GraphicsPipelineSettings{ };
-    pipeline.rasterizer.setCullMode( vk::CullModeFlagBits::eNone );
-    pipeline.depth_stencil = std::nullopt;
-
-    return {
-        .shader_modules = {
-            {
-                .spirv_file = test_spirv_file( "fullscreen.vert" ),
-                .stage      = vk::ShaderStageFlagBits::eVertex,
-            },
-            {
-                .spirv_file = test_spirv_file( "solid_color.frag" ),
-                .stage      = vk::ShaderStageFlagBits::eFragment,
-            },
-        },
-        .descriptor_set_count = 1U,
-        .uniform_binding_sets = { {
-            vk::DescriptorSetLayoutBinding{ }
-                .setBinding( 0U )
-                .setDescriptorType( vk::DescriptorType::eUniformBuffer )
-                .setDescriptorCount( 1U )
-                .setStageFlags( vk::ShaderStageFlagBits::eFragment ),
-        } },
-        .pipeline = std::move( pipeline ),
-    };
+    return solid_color_pipeline_settings( 1U );
 }
 
 /// \brief Draws one triangle that covers the viewport.

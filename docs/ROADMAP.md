@@ -83,6 +83,26 @@ Step 2 of the next steps below.
 - `simple_mesh_2.cpp` was entirely commented out, so it's deleted.
 - Coverage on macOS: 71% of lines and 58% of branches (from 52% and 42%).
 
+### Lost devices and the recovery demo (branch `device-lost`)
+
+Steps 3 and 4 of the next steps below.
+
+- **The decision:** on a lost device, the app exits and the watchdog restarts it. Recreating
+  everything in-process was tried and dropped. A lost device is rare, often caused by a bug
+  or the driver, and comes back after an in-process recovery. A restart also clears the
+  driver's state. Everything else (a failed frame, an out-of-date swapchain) is recovered
+  from in-process, since it's cheap and often temporary.
+- `utils::Error` has a `Kind`: `General` or `DeviceLost`. `VK_CHECK` and the new
+  `LTB_MAKE_UNEXPECTED_VULKAN_ERROR` (`include/ltb/vlk/check.hpp`) give
+  `VK_ERROR_DEVICE_LOST` the `DeviceLost` kind, so it reaches the app from anywhere
+  (acquire, submit, present, waiting, or a swapchain rebuild). `append_message` keeps the
+  kind.
+- `tests/gpu/ltb/vlk/recovery_demo_tests.cpp` is the pattern to copy: `RecoveringRenderer`
+  renders through injected failures, retries a failed swapchain rebuild on the next frame,
+  and reports `FrameOutcome::DeviceLost` so the main loop can exit.
+- `FailVulkanCall` can make several functions fail at once (one fault per function), and
+  can now fail `vkCreateSwapchainKHR`.
+
 ### How to check a change
 
 ```bash
@@ -96,7 +116,7 @@ cmake -S . -B build-no-gui -DCMAKE_BUILD_TYPE=Debug -DLTB_VLK_USE_STRICT_FLAGS=O
 cmake --build build-no-gui && ctest --test-dir build-no-gui
 ```
 
-- Last local result (macOS, Apple Clang 21, MoltenVK): 126 tests pass with the GUI, 123
+- Last local result (macOS, Apple Clang 21, MoltenVK): 135 tests pass with the GUI, 132
   without.
 - The example apps aren't tested automatically. Run the ones a change touches and watch
   the log for `[error]` and `Validation Layer:` lines. `share-app --display` plus
@@ -109,7 +129,8 @@ cmake --build build-no-gui && ctest --test-dir build-no-gui
 ### Not verified
 
 - **Windows.** Last built and tested on 25 Nov 2026, before everything above.
-  `src/ltb/vlk/shared_image_win32.cpp` was changed without being compiled, and the
+  `src/ltb/vlk/shared_image_win32.cpp` was changed without being compiled (twice; the
+  second time for `LTB_MAKE_UNEXPECTED_VULKAN_ERROR`), and the
   `FailVulkanCall` link trick has never been tried with MSVC. There is no Windows CI job.
 - **Linux**, for the frame changes: `render_frame`, `submit_frame` and the recovery path
   were only run on macOS. CI will show whether they pass on lavapipe.
@@ -131,15 +152,14 @@ robustness comes first.
      would need a `create( gpu, RenderPass, settings )` overload, like
      `VulkanGraphicsPipeline` has.
    - `gui/imgui_utils.cpp`: needs an ImGui frame, which needs a renderer backend.
-3. **Decide what a lost device means.** It is the one failure `render_frame` can't recover
-   from. Flight code probably wants it reported distinctly so the app can recreate the GPU
-   objects instead of retrying. This needs a decision from the owner before any code.
-4. **An example that recovers.** Every app exits on a render error. One app or test that
-   keeps running through injected failures would show the intended pattern.
+3. ~~**Decide what a lost device means.**~~ Done: the app exits and the watchdog restarts
+   it. See "Lost devices and the recovery demo" above.
+4. ~~**An example that recovers.**~~ Done, as a test (`recovery_demo_tests.cpp`). The
+   example apps still exit on any render error.
 5. **Windows.** Build and test on the Windows machine, then add a hosted `windows-latest`
    CI job (build plus unit tests; the GPU tests need a software driver there). Write the
    job from a session on that machine, where the steps can be tried locally. Worth doing
-   soon: `FailVulkanCall` now replaces eight Vulkan functions at link time, and that has
+   soon: `FailVulkanCall` now replaces fifteen Vulkan functions at link time, and that has
    never been tried with MSVC.
 
 Smaller things:
