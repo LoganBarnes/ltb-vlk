@@ -113,6 +113,20 @@ auto CheckSurfaceSupport::operator( )( vk::PhysicalDevice const& physical_device
         return physical_device;
     }
 
+    // The surface's formats and present modes can only be queried on a device that can
+    // present to it, so check that first. Some drivers return garbage otherwise.
+    auto const queue_family_count = physical_device.getQueueFamilyProperties( ).size( );
+    auto       can_present        = false;
+    for ( auto i = QueueIndex{ 0 }; ( i < queue_family_count ) && !can_present; ++i )
+    {
+        VK_CHECK( auto const supported, physical_device.getSurfaceSupportKHR( i, surface ) );
+        can_present = ( VK_TRUE == supported );
+    }
+    if ( !can_present )
+    {
+        return LTB_MAKE_UNEXPECTED_ERROR( "No queue family can present to the surface" );
+    }
+
     VK_CHECK( auto const surface_formats, physical_device.getSurfaceFormatsKHR( surface ) );
     if ( surface_formats.empty( ) )
     {
