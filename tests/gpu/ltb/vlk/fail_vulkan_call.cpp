@@ -145,6 +145,12 @@ auto FailVulkanCall::supported_functions( ) -> std::vector< std::string > const&
         "vkAcquireNextImageKHR",
         "vkQueueSubmit",
         "vkQueuePresentKHR",
+        "vkCreateShaderModule",
+        "vkCreateDescriptorSetLayout",
+        "vkAllocateDescriptorSets",
+        "vkCreatePipelineLayout",
+        "vkCreateGraphicsPipelines",
+        "vkCreateComputePipelines",
     };
     return functions;
 }
@@ -238,6 +244,108 @@ extern "C"
     {
         return ltb::vlk::fail_or_forward<
             PFN_vkQueuePresentKHR >( "vkQueuePresentKHR", queue, present_info );
+    }
+
+    VKAPI_ATTR auto VKAPI_CALL vkCreateShaderModule(
+        VkDevice const                        device,
+        VkShaderModuleCreateInfo const* const create_info,
+        VkAllocationCallbacks const* const    allocator,
+        VkShaderModule* const                 shader_module
+    ) -> VkResult
+    {
+        return ltb::vlk::fail_or_forward< PFN_vkCreateShaderModule >(
+            "vkCreateShaderModule",
+            device,
+            create_info,
+            allocator,
+            shader_module
+        );
+    }
+
+    VKAPI_ATTR auto VKAPI_CALL vkCreateDescriptorSetLayout(
+        VkDevice const                               device,
+        VkDescriptorSetLayoutCreateInfo const* const create_info,
+        VkAllocationCallbacks const* const           allocator,
+        VkDescriptorSetLayout* const                 set_layout
+    ) -> VkResult
+    {
+        return ltb::vlk::fail_or_forward< PFN_vkCreateDescriptorSetLayout >(
+            "vkCreateDescriptorSetLayout",
+            device,
+            create_info,
+            allocator,
+            set_layout
+        );
+    }
+
+    VKAPI_ATTR auto VKAPI_CALL vkAllocateDescriptorSets(
+        VkDevice const                           device,
+        VkDescriptorSetAllocateInfo const* const allocate_info,
+        VkDescriptorSet* const                   descriptor_sets
+    ) -> VkResult
+    {
+        return ltb::vlk::fail_or_forward< PFN_vkAllocateDescriptorSets >(
+            "vkAllocateDescriptorSets",
+            device,
+            allocate_info,
+            descriptor_sets
+        );
+    }
+
+    VKAPI_ATTR auto VKAPI_CALL vkCreatePipelineLayout(
+        VkDevice const                          device,
+        VkPipelineLayoutCreateInfo const* const create_info,
+        VkAllocationCallbacks const* const      allocator,
+        VkPipelineLayout* const                 pipeline_layout
+    ) -> VkResult
+    {
+        return ltb::vlk::fail_or_forward< PFN_vkCreatePipelineLayout >(
+            "vkCreatePipelineLayout",
+            device,
+            create_info,
+            allocator,
+            pipeline_layout
+        );
+    }
+
+    VKAPI_ATTR auto VKAPI_CALL vkCreateGraphicsPipelines(
+        VkDevice const                            device,
+        VkPipelineCache const                     pipeline_cache,
+        uint32_t const                            create_info_count,
+        VkGraphicsPipelineCreateInfo const* const create_infos,
+        VkAllocationCallbacks const* const        allocator,
+        VkPipeline* const                         pipelines
+    ) -> VkResult
+    {
+        return ltb::vlk::fail_or_forward< PFN_vkCreateGraphicsPipelines >(
+            "vkCreateGraphicsPipelines",
+            device,
+            pipeline_cache,
+            create_info_count,
+            create_infos,
+            allocator,
+            pipelines
+        );
+    }
+
+    VKAPI_ATTR auto VKAPI_CALL vkCreateComputePipelines(
+        VkDevice const                           device,
+        VkPipelineCache const                    pipeline_cache,
+        uint32_t const                           create_info_count,
+        VkComputePipelineCreateInfo const* const create_infos,
+        VkAllocationCallbacks const* const       allocator,
+        VkPipeline* const                        pipelines
+    ) -> VkResult
+    {
+        return ltb::vlk::fail_or_forward< PFN_vkCreateComputePipelines >(
+            "vkCreateComputePipelines",
+            device,
+            pipeline_cache,
+            create_info_count,
+            create_infos,
+            allocator,
+            pipelines
+        );
     }
 
     // Never fails. It only remembers each queue's device, so the queue functions above can

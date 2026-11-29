@@ -67,6 +67,22 @@ Step 1 of the next steps below.
 - `VulkanPresentation::rebuild` keeps the current swapchain settings unless new ones are
   given (it used to reset them to defaults).
 
+### Pipeline and GUI tests (branch `pipeline-tests`)
+
+Step 2 of the next steps below.
+
+- `VulkanGraphicsPipeline` renders into an `OffscreenTarget`
+  (`tests/gpu/ltb/vlk/offscreen_target.hpp`), and the test reads the pixels back.
+  `VulkanComputePipeline` runs a shader on a storage buffer, and the test checks the
+  results. Both also have tests for each of their settings checks, and a failure test for
+  each Vulkan call they make (six more `FailVulkanCall` functions).
+- Shaders only the tests use are in `tests/gpu/shaders`. The test build compiles them, and
+  `test_spirv_file()` (`tests/gpu/ltb/vlk/gpu_commands.hpp`) finds them.
+- `ImguiGlfwVulkanSetup` refuses a null window, and draws frames to a hidden GLFW window.
+  The second test skips without a display.
+- `simple_mesh_2.cpp` was entirely commented out, so it's deleted.
+- Coverage on macOS: 71% of lines and 58% of branches (from 52% and 42%).
+
 ### How to check a change
 
 ```bash
@@ -80,7 +96,7 @@ cmake -S . -B build-no-gui -DCMAKE_BUILD_TYPE=Debug -DLTB_VLK_USE_STRICT_FLAGS=O
 cmake --build build-no-gui && ctest --test-dir build-no-gui
 ```
 
-- Last local result (macOS, Apple Clang 21, MoltenVK): 105 tests pass with the GUI, 104
+- Last local result (macOS, Apple Clang 21, MoltenVK): 126 tests pass with the GUI, 123
   without.
 - The example apps aren't tested automatically. Run the ones a change touches and watch
   the log for `[error]` and `Validation Layer:` lines. `share-app --display` plus
@@ -108,10 +124,13 @@ robustness comes first.
 
 1. ~~**Force the failures that are still untested.**~~ Done, see "Frame failure tests"
    above.
-2. **Test the classes that have no tests.** `vulkan_graphics_pipeline.cpp`,
-   `vulkan_compute_pipeline.cpp`, `graphics_pipeline.cpp`, `dd/lines_pipeline_2.cpp` and
-   all of `gui` are at 0%. Add creation and failure tests like
-   `tests/gpu/ltb/vlk/objs/vulkan_buffer_tests.cpp`.
+2. ~~**Test the classes that have no tests.**~~ Done, see "Pipeline and GUI tests" above,
+   except for:
+   - `dd/lines_pipeline_2.cpp`: nothing in this repo uses it. The owner is checking whether
+     a parent project does before deciding to test or delete it. Testing it offscreen
+     would need a `create( gpu, RenderPass, settings )` overload, like
+     `VulkanGraphicsPipeline` has.
+   - `gui/imgui_utils.cpp`: needs an ImGui frame, which needs a renderer backend.
 3. **Decide what a lost device means.** It is the one failure `render_frame` can't recover
    from. Flight code probably wants it reported distinctly so the app can recreate the GPU
    objects instead of retrying. This needs a decision from the owner before any code.
@@ -287,7 +306,8 @@ then run on macOS 27.2 with an Apple M1 on 25 Nov 2026:
   - `single_loop_iteration` timing (step counts, `max_frame_time`, pause, `time_scale`).
 - **GPU:**
   - A start/end frame loop under validation layers.
-  - An offscreen `LinesPipeline2` render with pixel readback.
+  - An offscreen `LinesPipeline2` render with pixel readback (if it stays; see step 2).
+    `OffscreenTarget` does the rendering and readback.
 
 ## 4. Known issues
 
