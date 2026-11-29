@@ -84,7 +84,8 @@ Mesa's lavapipe driver (`mesa-vulkan-drivers`) provides a software one. Set
 
 CI (`.github/workflows/ci.yml`) builds everything with strict flags using GCC and Clang,
 then runs all tests on lavapipe with the validation layer enabled. A macOS job does the same
-with Apple Clang on an Apple Silicon runner, with MoltenVK from Homebrew.
+with Apple Clang on an Apple Silicon runner, with MoltenVK from Homebrew. A Windows job does
+the same with MSVC, on the lavapipe build from [mesa-dist-win](https://github.com/pal1000/mesa-dist-win).
 
 A GPU test fails if the Vulkan validation layer reports an error while it runs. Tests can
 also make a Vulkan call fail on a real device to check how the failure is handled (see

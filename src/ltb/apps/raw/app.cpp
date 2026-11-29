@@ -75,8 +75,8 @@ auto RawApp::create( ) -> utils::Result< RawApp >
 
     ::glfwWindowHint( GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE );
     ::glfwWindowHint( GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE );
-#if defined( __APPLE__ )
-    // macOS has no EGL. Its own context API provides OpenGL 4.1.
+#if defined( __APPLE__ ) || defined( _WIN32 )
+    // macOS and Windows have no EGL. Their own context APIs provide OpenGL (4.1 on macOS).
     ::glfwWindowHint( GLFW_CONTEXT_CREATION_API, GLFW_NATIVE_CONTEXT_API );
 #else
     ::glfwWindowHint( GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API );

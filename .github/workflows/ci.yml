@@ -282,3 +282,167 @@ jobs:
 
       - name: Test
         run: .github/scripts/run-tests.sh build
+
+  windows:
+    name: windows-msvc (${{ matrix.config.name }})
+    # No GPU. Mesa's lavapipe (the software driver the Linux jobs use) runs the GPU tests.
+    runs-on: windows-2025
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same configurations as the Linux job, apart from coverage.
+        config:
+          - name: full
+            cmake-args: >-
+              -DLTB_VLK_USE_STRICT_FLAGS=ON
+              -DLTB_VLK_BUILD_EXAMPLES=ON
+              -DLTB_VLK_BUILD_TESTS=ON
+          - name: no-gui
+            cmake-args: >-
+              -DLTB_VLK_USE_STRICT_FLAGS=ON
+              -DLTB_VLK_BUILD_GUI=OFF
+              -DLTB_VLK_BUILD_EXAMPLES=OFF
+              -DLTB_VLK_BUILD_TESTS=ON
+
+    env:
+      # LunarG publishes different patch versions per platform. This is the closest Windows
+      # release to VULKAN_SDK_VERSION.
+      VULKAN_SDK_VERSION: 1.4.357.0
+      # Prebuilt Mesa for Windows (https://github.com/pal1000/mesa-dist-win), for lavapipe.
+      MESA_VERSION: 26.3.1
+      MESA_SHA256: 64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1
+      CC: cl
+      CXX: cl
+      CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
+      VULKAN_SDK_DIR: ${{ github.workspace }}/.vulkan-sdk
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up MSVC environment
+        run: |
+          # Ninja needs the compiler environment vcvars64.bat sets up. Keep the variables it
+          # adds or changes for the steps that follow.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio installation with the C++ tools was found' }
+
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            $name, $value = $_ -split '=', 2
+            if ($name -and ([Environment]::GetEnvironmentVariable($name) -ne $value)) {
+              "$name=$value" >> $env:GITHUB_ENV
+            }
+          }
+
+      - name: Cache Vulkan SDK
+        id: cache-vulkan-sdk
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.VULKAN_SDK_DIR }}
+          key: vulkan-sdk-windows-${{ env.VULKAN_SDK_VERSION }}-subset-v1
+
+      - name: Install Vulkan SDK
+        if: steps.cache-vulkan-sdk.outputs.cache-hit != 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = "$env:RUNNER_TEMP\vulkan-sdk.exe"
+          $full = "$env:RUNNER_TEMP\VulkanSDK"
+          curl.exe -fsSL -o $installer `
+            "https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_SDK_VERSION.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Downloading the Vulkan SDK failed' }
+
+          $install = Start-Process -Wait -PassThru -FilePath $installer -ArgumentList `
+            '--root', $full, '--accept-licenses', '--default-answer', '--confirm-command', 'install'
+          if ($install.ExitCode -ne 0) { throw "The Vulkan SDK installer exited with $($install.ExitCode)" }
+
+          # The full SDK is over 1 GB. Only keep what the build and tests use (headers, import
+          # library, glslc, validation layer and the loader) so the cache stays small.
+          $sdk = "$env:VULKAN_SDK_DIR"
+          New-Item -ItemType Directory -Force "$sdk\Bin", "$sdk\Lib", "$sdk\Include" | Out-Null
+          Copy-Item -Recurse "$full\Include\vulkan", "$full\Include\vk_video" "$sdk\Include"
+          Copy-Item "$full\Lib\vulkan-1.lib" "$sdk\Lib"
+          Copy-Item "$full\Bin\glslc.exe", "$full\Bin\VkLayer_khronos_validation.dll", `
+            "$full\Bin\VkLayer_khronos_validation.json" "$sdk\Bin"
+
+          # The loader (vulkan-1.dll) normally arrives with a GPU driver, which the runner
+          # doesn't have. Keep a copy next to the tools so a cached SDK has it too.
+          $loader = @("$full\Bin\vulkan-1.dll", "$env:SystemRoot\System32\vulkan-1.dll") |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $loader) {
+            $runtime = "$env:RUNNER_TEMP\vulkan-runtime.exe"
+            curl.exe -fsSL -o $runtime `
+              "https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/VulkanRT-X64-$env:VULKAN_SDK_VERSION-Installer.exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Downloading the Vulkan runtime failed' }
+            Start-Process -Wait -FilePath $runtime -ArgumentList '/S'
+            $loader = "$env:SystemRoot\System32\vulkan-1.dll"
+          }
+          Copy-Item $loader "$sdk\Bin"
+          Get-ChildItem -Recurse -File $sdk -Depth 1 | Select-Object FullName, Length
+
+      - name: Install lavapipe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = "$env:RUNNER_TEMP\mesa.7z"
+          curl.exe -fsSL -o $archive `
+            "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_VERSION/mesa3d-$env:MESA_VERSION-release-msvc.7z"
+          if ($LASTEXITCODE -ne 0) { throw 'Downloading Mesa failed' }
+          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash
+          if ($hash -ne $env:MESA_SHA256) { throw "Unexpected Mesa archive hash: $hash" }
+
+          7z x $archive "-o$env:RUNNER_TEMP\mesa" -y | Select-Object -Last 3
+          if ($LASTEXITCODE -ne 0) { throw 'Extracting Mesa failed' }
+
+          # The 64-bit driver manifest. It names vulkan_lvp.dll relative to itself.
+          $icd = Get-ChildItem -Recurse "$env:RUNNER_TEMP\mesa" -Filter 'lvp_icd.x86_64.json' |
+            Select-Object -First 1
+          if (-not $icd) { throw 'lvp_icd.x86_64.json is not in the Mesa archive' }
+          "LAVAPIPE_ICD=$($icd.FullName)" >> $env:GITHUB_ENV
+
+      - name: Set up Vulkan environment
+        run: |
+          $sdk = (Resolve-Path "$env:VULKAN_SDK_DIR").Path
+
+          # The runner's processes are elevated, and the loader ignores VK_DRIVER_FILES and
+          # VK_ADD_LAYER_PATH in an elevated process. Register lavapipe and the validation
+          # layer in the registry instead, as a driver or SDK installer would. Lavapipe is
+          # then the only driver, and the layer is the cached copy on every run.
+          $vulkan = 'HKLM:\SOFTWARE\Khronos\Vulkan'
+          New-Item -Force "$vulkan\Drivers", "$vulkan\ExplicitLayers" | Out-Null
+          New-ItemProperty -Force -Path "$vulkan\Drivers" -Name $env:LAVAPIPE_ICD `
+            -PropertyType DWord -Value 0 | Out-Null
+          New-ItemProperty -Force -Path "$vulkan\ExplicitLayers" `
+            -Name "$sdk\Bin\VkLayer_khronos_validation.json" -PropertyType DWord -Value 0 | Out-Null
+
+          @(
+            "VULKAN_SDK=$sdk"
+            # Fail the GPU tests (instead of skipping them) if lavapipe isn't usable.
+            "LTB_VLK_REQUIRE_GPU=1"
+          ) >> $env:GITHUB_ENV
+          "$sdk\Bin" >> $env:GITHUB_PATH
+
+      - name: Cache CPM dependencies
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-windows-${{ hashFiles('cmake/ThirdParty.cmake', 'cmake/CPM.cmake') }}
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          ${{ matrix.config.cmake-args }}
+
+      - name: Build
+        run: cmake --build build
+
+      # Lavapipe on Windows has no VK_KHR_external_memory_win32, so it can't run the tests
+      # that share images between devices. Leave them out instead of failing on them.
+      - name: Test
+        shell: bash
+        run: .github/scripts/run-tests.sh build -E '^SharedImageTest\.'
