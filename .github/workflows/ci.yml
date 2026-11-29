@@ -316,6 +316,10 @@ jobs:
       CXX: cl
       CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
       VULKAN_SDK_DIR: ${{ github.workspace }}/.vulkan-sdk
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
 
     defaults:
       run:
@@ -432,14 +436,46 @@ jobs:
           path: ${{ env.CPM_SOURCE_CACHE }}
           key: cpm-windows-${{ hashFiles('cmake/ThirdParty.cmake', 'cmake/CPM.cmake') }}
 
+      - name: Install ccache
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install ccache --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw 'Installing ccache failed' }
+          # Use ccache.exe itself rather than Chocolatey's shim for it, so the shim isn't
+          # between ccache and the compiler on every compile.
+          $ccache = Get-ChildItem -Recurse "$env:ChocolateyInstall\lib\ccache" -Filter 'ccache.exe' |
+            Select-Object -First 1
+          if (-not $ccache) { throw 'ccache.exe is not in the Chocolatey package' }
+          $ccache.DirectoryName >> $env:GITHUB_PATH
+          & $ccache.FullName --version | Select-Object -First 1
+
+      # A new cache is saved every run (cache entries can't be updated), and restored from
+      # the most recent one for the same configuration.
+      - name: Cache compiled objects
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-windows-${{ matrix.config.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-windows-${{ matrix.config.name }}-
+
+      # ccache can't cache MSVC's default debug information (/Zi), which every compile writes
+      # into a shared PDB. Embed it in each object file (/Z7) instead. CMP0141 makes CMake
+      # take the format from CMAKE_MSVC_DEBUG_INFORMATION_FORMAT (the project's minimum
+      # CMake version predates it). Only the debug information changes: the code and
+      # warnings are the same as a default local build.
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_POLICY_DEFAULT_CMP0141=NEW
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
           ${{ matrix.config.cmake-args }}
 
       - name: Build
-        run: cmake --build build
+        run: |
+          ccache --zero-stats
+          cmake --build build
+          ccache --show-stats
 
       # Lavapipe on Windows has no VK_KHR_external_memory_win32, so it can't run the tests
       # that share images between devices. Leave them out instead of failing on them.
