@@ -407,12 +407,21 @@ jobs:
       - name: Set up Vulkan environment
         run: |
           $sdk = (Resolve-Path "$env:VULKAN_SDK_DIR").Path
+
+          # The runner's processes are elevated, and the loader ignores VK_DRIVER_FILES and
+          # VK_ADD_LAYER_PATH in an elevated process. Register lavapipe and the validation
+          # layer in the registry instead, as a driver or SDK installer would. Lavapipe is
+          # then the only driver, and the layer is the cached copy on every run.
+          $vulkan = 'HKLM:\SOFTWARE\Khronos\Vulkan'
+          New-Item -Force "$vulkan\Drivers", "$vulkan\ExplicitLayers" | Out-Null
+          New-ItemProperty -Force -Path "$vulkan\Drivers" -Name $env:LAVAPIPE_ICD `
+            -PropertyType DWord -Value 0 | Out-Null
+          New-ItemProperty -Force -Path "$vulkan\ExplicitLayers" `
+            -Name "$sdk\Bin\VkLayer_khronos_validation.json" -PropertyType DWord -Value 0 | Out-Null
+
           @(
             "VULKAN_SDK=$sdk"
-            # A cached SDK has no registry entries, so tell the loader where the layer is.
-            "VK_ADD_LAYER_PATH=$sdk\Bin"
-            # Run the GPU tests on lavapipe, and fail (instead of skip) if it isn't usable.
-            "VK_DRIVER_FILES=$env:LAVAPIPE_ICD"
+            # Fail the GPU tests (instead of skipping them) if lavapipe isn't usable.
             "LTB_VLK_REQUIRE_GPU=1"
           ) >> $env:GITHUB_ENV
           "$sdk\Bin" >> $env:GITHUB_PATH

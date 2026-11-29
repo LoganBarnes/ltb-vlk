@@ -13,6 +13,7 @@ fi
 
 while read -r test; do
   name="${test#*:}"
+  name="${name%$'\r'}" # CTest writes the log with CRLF line endings on Windows.
   output="$(ctest --test-dir "$build_dir" -R "^${name}\$" --output-on-failure 2>&1 \
     | grep -v -E 'debug\]|^ *$' | tail -n 25)"
   output="${output//'%'/'%25'}"
