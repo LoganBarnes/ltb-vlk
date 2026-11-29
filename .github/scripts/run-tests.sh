@@ -2,12 +2,13 @@
 # Runs the tests in a build directory. If any fail, each failure is also reported as an
 # annotation on the run, so it can be read from the run's summary without opening the log.
 #
-# Usage: run-tests.sh <build directory>
+# Usage: run-tests.sh <build directory> [extra ctest arguments]
 set -uo pipefail
 
 build_dir="$1"
+shift
 
-if ctest --test-dir "$build_dir" --output-on-failure; then
+if ctest --test-dir "$build_dir" --output-on-failure "$@"; then
   exit 0
 fi
 

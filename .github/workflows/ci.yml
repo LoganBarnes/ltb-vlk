@@ -441,6 +441,8 @@ jobs:
       - name: Build
         run: cmake --build build
 
+      # Lavapipe on Windows has no VK_KHR_external_memory_win32, so it can't run the tests
+      # that share images between devices. Leave them out instead of failing on them.
       - name: Test
         shell: bash
-        run: .github/scripts/run-tests.sh build
+        run: .github/scripts/run-tests.sh build -E '^SharedImageTest\.'
