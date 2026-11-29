@@ -35,6 +35,8 @@ function(ltb_vlk_add_test_suite directory label)
     LtbVlk::LtbVlk
     LtbVlk::warnings
     GTest::gtest_main
+    # dlsym, for the Vulkan function replacements in the GPU tests.
+    ${CMAKE_DL_LIBS}
   )
   target_include_directories(
     ${target}

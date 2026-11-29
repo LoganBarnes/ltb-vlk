@@ -6,6 +6,11 @@
 // external
 #include <gtest/gtest.h>
 
+// system
+#if !defined( _WIN32 )
+#include <dlfcn.h>
+#endif
+
 // standard
 #include <algorithm>
 #include <optional>
@@ -242,6 +247,12 @@ extern "C"
 
     // Never fails. It only remembers each queue's device, so the queue functions above can
     // find the real functions.
+    //
+    // The real function is the next definition after this one (the loader's), not the one
+    // `vkGetDeviceProcAddr` returns: the loader returns its own `vkGetDeviceQueue` for it, and
+    // a loader that looks that address up by name (the SDK's does) finds this replacement
+    // instead, so calling it recursed forever. A Windows DLL's references to its own functions
+    // can't be replaced, so there `vkGetDeviceProcAddr` does return the loader's function.
     VKAPI_ATTR auto VKAPI_CALL vkGetDeviceQueue(
         VkDevice const device,
         uint32_t const queue_family_index,
@@ -249,9 +260,21 @@ extern "C"
         VkQueue* const queue
     ) -> void
     {
+#if defined( _WIN32 )
         auto const function = reinterpret_cast< PFN_vkGetDeviceQueue >(
             ::vkGetDeviceProcAddr( device, "vkGetDeviceQueue" )
         );
+#else
+        static auto const function = reinterpret_cast< PFN_vkGetDeviceQueue >(
+            ::dlsym( RTLD_NEXT, "vkGetDeviceQueue" )
+        );
+#endif
+        if ( nullptr == function )
+        {
+            ADD_FAILURE( ) << "the loader's vkGetDeviceQueue wasn't found";
+            *queue = VK_NULL_HANDLE;
+            return;
+        }
         function( device, queue_family_index, queue_index, queue );
         ltb::vlk::queue_devices( )[ *queue ] = device;
     }
