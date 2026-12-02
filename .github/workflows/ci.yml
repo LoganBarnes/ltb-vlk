@@ -439,13 +439,23 @@ jobs:
       - name: Install ccache
         run: |
           $ErrorActionPreference = 'Stop'
-          choco install ccache --no-progress -y
-          if ($LASTEXITCODE -ne 0) { throw 'Installing ccache failed' }
+          # The Chocolatey feed times out now and then, and `choco` can still exit with 0
+          # when it does (having installed nothing). Go by whether ccache.exe is there, and
+          # try again if it isn't.
           # Use ccache.exe itself rather than Chocolatey's shim for it, so the shim isn't
           # between ccache and the compiler on every compile.
-          $ccache = Get-ChildItem -Recurse "$env:ChocolateyInstall\lib\ccache" -Filter 'ccache.exe' |
-            Select-Object -First 1
-          if (-not $ccache) { throw 'ccache.exe is not in the Chocolatey package' }
+          $ccache = $null
+          foreach ($attempt in 1..4) {
+            choco install ccache --no-progress -y
+            $ccache = Get-ChildItem -Recurse "$env:ChocolateyInstall\lib\ccache" -Filter 'ccache.exe' `
+              -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($ccache) { break }
+            if ($attempt -lt 4) {
+              Write-Host "Installing ccache failed (attempt $attempt of 4). Trying again."
+              Start-Sleep -Seconds (20 * $attempt)
+            }
+          }
+          if (-not $ccache) { throw 'Installing ccache with Chocolatey failed 4 times' }
           $ccache.DirectoryName >> $env:GITHUB_PATH
           & $ccache.FullName --version | Select-Object -First 1
 

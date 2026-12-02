@@ -138,4 +138,34 @@ if (LTB_VLK_USE_STRICT_FLAGS)
     PASS_REGULAR_EXPRESSION
     "error:[^\n]*nodiscard;C4834;C4858"
   )
+
+  # MSVC finds the standard library and Windows SDK through the environment a developer
+  # prompt (or an IDE) sets up, and `ctest` may be run from a shell without it. Give the
+  # test the environment the build was configured with, so the compile gets as far as the
+  # ignored result. The values are cached because a build can re-run CMake from a shell
+  # that doesn't have them either.
+  if (MSVC)
+    foreach (ltb_vlk_env_var INCLUDE LIB LIBPATH)
+      if (DEFINED ENV{${ltb_vlk_env_var}})
+        set(
+          LTB_VLK_MSVC_ENV_${ltb_vlk_env_var}
+          "$ENV{${ltb_vlk_env_var}}"
+          CACHE INTERNAL
+          "${ltb_vlk_env_var} from the environment the build was configured in"
+        )
+      endif ()
+      if (LTB_VLK_MSVC_ENV_${ltb_vlk_env_var})
+        # The value is a `;` separated list, and so is the ENVIRONMENT property.
+        string(REPLACE ";" "\\;" ltb_vlk_env_value "${LTB_VLK_MSVC_ENV_${ltb_vlk_env_var}}")
+        set_property(
+          TEST
+          ResultTests.IgnoredResultDoesNotCompile
+          APPEND
+          PROPERTY
+          ENVIRONMENT
+          "${ltb_vlk_env_var}=${ltb_vlk_env_value}"
+        )
+      endif ()
+    endforeach ()
+  endif ()
 endif ()
