@@ -124,6 +124,7 @@ auto PhysicalDevice::create(
              = detail::CheckExtensionSupport{ extensions }( physical_device )
                    .and_then( detail::AppendSupportedExtensions{ extensions, optional_extensions } )
                    .and_then( detail::CheckFeatureSupport{ settings.device_features } )
+                   .and_then( detail::CheckExtraFeatureSupport{ settings.extra_features } )
                    .and_then( detail::CheckSurfaceSupport{ vk_surface } )
                    .and_then( BuildQueueFamilyMap{ settings.queue_flags, vk_surface } ) )
         {

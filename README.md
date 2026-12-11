@@ -33,6 +33,7 @@ cmake --build build
 | `LTB_VLK_USE_STRICT_FLAGS` | `OFF`   | Treat warnings as errors (only for this project's own targets) |
 | `LTB_VLK_BUILD_GUI`        | `ON`    | Build the ImGui integration (`ltb/gui`, `cam::Camera2d`). The examples need it |
 | `LTB_VLK_COVERAGE`         | `OFF`   | Instrument the library to measure test coverage (Clang only)  |
+| `LTB_VLK_BUILD_RAY_TRACING` | `OFF`  | Build the ray tracing library (`LtbVlk::RayTracing`, `ltb/rt`) and its example. Not available on macOS |
 
 Shaders in `res/shaders` are compiled to SPIR-V in `<build>/shaders` as part of the build.
 Without `LTB_VLK_BUILD_EXAMPLES` only the shaders the library loads itself are compiled.
@@ -70,6 +71,28 @@ from it exists, and objects have to be destroyed before the ones they were creat
 
 Shaders embedded in the executable are loaded with `ShaderModuleSettings::spirv_code`
 instead of `spirv_file`.
+
+### Ray tracing
+
+The classes that use the Vulkan ray tracing extensions (`VK_KHR_acceleration_structure` and
+`VK_KHR_ray_tracing_pipeline`) are in a library of their own, `LtbVlk::RayTracing`, which is
+only built with `LTB_VLK_BUILD_RAY_TRACING=ON`. A project that doesn't ask for it doesn't
+build or link it. It can't be built on macOS, where MoltenVK doesn't have the extensions.
+Its headers are in `ltb/rt`, and its classes are in the `ltb::vlk` namespace:
+
+```cpp
+auto settings = ltb::vlk::objs::VulkanGpuSettings{ };
+ltb::vlk::enable_ray_tracing( settings );
+
+LTB_CHECK( auto gpu, ltb::vlk::objs::VulkanGpu::create( window, std::move( settings ) ) );
+LTB_CHECK( auto const functions, ltb::vlk::RayTracingFunctions::create( gpu.device( ) ) );
+// vlk::AccelerationStructure::create_bottom_level( gpu, functions, ... ) for each mesh,
+// vlk::AccelerationStructure::create_top_level( gpu, functions, ... ) for the scene, and
+// vlk::RayTracingPipeline::create( gpu, functions, ... ) to trace rays into it.
+```
+
+`ray-tracing-app` (`src/ltb/apps/ray_tracing`) is a complete example: boxes on a reflective
+floor, with shadows. It needs a GPU and driver with both extensions.
 
 ## Tests
 

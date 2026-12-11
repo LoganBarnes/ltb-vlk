@@ -1,6 +1,7 @@
 #version 450
 
-// Draws one producer's latest frame.
+// Draws an image: one producer's latest frame (share-app), or what rays were traced into
+// (ray-tracing-app).
 
 layout(set = 0, binding = 0) uniform sampler2D producer_frame;
 

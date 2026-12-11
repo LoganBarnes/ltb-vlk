@@ -106,6 +106,13 @@ auto Device::create( PhysicalDevice physical_device ) -> utils::Result< Device >
         device_features_2.pNext = &enable_fifo_latest_ready;
     }
 
+    // Chained from a copy, which stays where it is until the device has been created.
+    auto extra_features = settings.extra_features;
+    for ( auto& features : extra_features )
+    {
+        device_features_2.pNext = features.chain_in_front_of( device_features_2.pNext );
+    }
+
     auto const create_info = vk::DeviceCreateInfo{ }
                                  .setQueueCreateInfos( queue_create_infos )
                                  .setPEnabledExtensionNames( physical_device.extensions( ) )

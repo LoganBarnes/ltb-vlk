@@ -13,6 +13,17 @@ if( LTB_VLK_BUILD_EXAMPLES )
     ${CMAKE_CURRENT_LIST_DIR}/*.frag
     ${CMAKE_CURRENT_LIST_DIR}/*.comp
   )
+  if( LTB_VLK_BUILD_RAY_TRACING )
+    file(
+      GLOB_RECURSE LtbVlk_RAY_TRACING_SHADERS
+      LIST_DIRECTORIES false
+      CONFIGURE_DEPENDS
+      ${CMAKE_CURRENT_LIST_DIR}/*.rgen
+      ${CMAKE_CURRENT_LIST_DIR}/*.rmiss
+      ${CMAKE_CURRENT_LIST_DIR}/*.rchit
+    )
+    list( APPEND LtbVlk_SHADERS ${LtbVlk_RAY_TRACING_SHADERS} )
+  endif()
 else()
   # Only the shaders the library itself loads (vlk::dd::LinesPipeline2).
   set(
@@ -45,11 +56,17 @@ foreach( SHADER_FILE ${LtbVlk_SHADERS} )
   set( SPIRV_FILE ${LTB_VLK_SPIRV_DIR}/${SHADER_RELATIVE_PATH}.spv )
   get_filename_component( SPIRV_DIR ${SPIRV_FILE} DIRECTORY )
 
+  # Ray tracing shaders need SPIR-V 1.4, which glslc only writes for Vulkan 1.2 and up.
+  set( SHADER_ARGS )
+  if( SHADER_FILE MATCHES "\\.(rgen|rmiss|rchit)$" )
+    set( SHADER_ARGS --target-env=vulkan1.2 )
+  endif()
+
   add_custom_command(
     OUTPUT ${SPIRV_FILE}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${SPIRV_DIR}
     COMMAND $<TARGET_FILE:Vulkan::glslc>
-    ARGS ${SHADER_FILE} -o ${SPIRV_FILE}
+    ARGS ${SHADER_ARGS} ${SHADER_FILE} -o ${SPIRV_FILE}
     DEPENDS ${SHADER_FILE} ${LtbVlk_SHADER_INCLUDES}
     VERBATIM
   )

@@ -6,6 +6,7 @@
 // project
 #include "ltb/utils/result.hpp"
 #include "ltb/utils/types.hpp"
+#include "ltb/vlk/device_features.hpp"
 #include "ltb/vlk/fwd.hpp"
 #include "ltb/vlk/queue_types.hpp"
 #include "ltb/vlk/vulkan.hpp"
@@ -51,6 +52,11 @@ struct DeviceSettings
     };
 
     vk::ImageTiling preferred_depth_tiling = vk::ImageTiling::eOptimal;
+
+    /// \brief Features from Vulkan's other feature structs, for those without a setting
+    ///        here. Only a GPU that supports them is selected. A feature that comes from
+    ///        an extension also needs that extension in `extensions`.
+    std::vector< DeviceFeatures > extra_features = { };
 };
 
 /// \brief Identifies a GPU and driver across processes. Memory can only be shared between

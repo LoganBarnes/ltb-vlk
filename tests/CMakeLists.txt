@@ -22,6 +22,9 @@ function(ltb_vlk_add_test_suite directory label)
     # cam::Camera2d and everything in gui need ImGui.
     list(FILTER ${directory}_TEST_SOURCES EXCLUDE REGEX "/ltb/(cam|gui)/")
   endif ()
+  if (NOT LTB_VLK_BUILD_RAY_TRACING)
+    list(FILTER ${directory}_TEST_SOURCES EXCLUDE REGEX "/ltb/rt/")
+  endif ()
 
   set(target ltb_vlk_${directory}_tests)
 
@@ -33,6 +36,7 @@ function(ltb_vlk_add_test_suite directory label)
     ${target}
     PRIVATE
     LtbVlk::LtbVlk
+    $<TARGET_NAME_IF_EXISTS:LtbVlk::RayTracing>
     LtbVlk::warnings
     GTest::gtest_main
     # dlsym, for the Vulkan function replacements in the GPU tests.
@@ -74,18 +78,34 @@ file(
   ${CMAKE_CURRENT_LIST_DIR}/gpu/shaders/*.frag
   ${CMAKE_CURRENT_LIST_DIR}/gpu/shaders/*.comp
 )
+if (LTB_VLK_BUILD_RAY_TRACING)
+  file(
+    GLOB
+    ltb_vlk_ray_tracing_test_shaders
+    CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_LIST_DIR}/gpu/shaders/*.rgen
+    ${CMAKE_CURRENT_LIST_DIR}/gpu/shaders/*.rmiss
+    ${CMAKE_CURRENT_LIST_DIR}/gpu/shaders/*.rchit
+  )
+  list(APPEND ltb_vlk_test_shaders ${ltb_vlk_ray_tracing_test_shaders})
+endif ()
 set(ltb_vlk_test_spirv_dir ${CMAKE_CURRENT_BINARY_DIR}/shaders)
 set(ltb_vlk_test_spirv_files)
 foreach (shader_file ${ltb_vlk_test_shaders})
   get_filename_component(shader_name ${shader_file} NAME)
   set(spirv_file ${ltb_vlk_test_spirv_dir}/${shader_name}.spv)
+  # Ray tracing shaders need SPIR-V 1.4, which glslc only writes for Vulkan 1.2 and up.
+  set(shader_args)
+  if (shader_file MATCHES "\\.(rgen|rmiss|rchit)$")
+    set(shader_args --target-env=vulkan1.2)
+  endif ()
   add_custom_command(
     OUTPUT
     ${spirv_file}
     COMMAND
     ${CMAKE_COMMAND} -E make_directory ${ltb_vlk_test_spirv_dir}
     COMMAND
-    $<TARGET_FILE:Vulkan::glslc> ${shader_file} -o ${spirv_file}
+    $<TARGET_FILE:Vulkan::glslc> ${shader_args} ${shader_file} -o ${spirv_file}
     DEPENDS
     ${shader_file}
     VERBATIM
