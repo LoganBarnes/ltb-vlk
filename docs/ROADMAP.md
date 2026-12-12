@@ -111,7 +111,9 @@ Steps 3 and 4 of the next steps below.
   `enable_ray_tracing()` for the GPU settings. `ray-tracing-app` is the example.
 - The ray tracing functions are extension functions, which the Vulkan library doesn't
   export. `RayTracingFunctions` looks them up from the device and is passed to the `vk::`
-  calls as their dispatcher.
+  calls as their dispatcher. Vulkan-Hpp 1.4.335 to 1.4.337 only take a dispatcher that
+  `vk::detail::isDispatchLoader` is specialized for, so `ray_tracing_functions.hpp`
+  specializes it for those versions. Earlier and later versions don't have the trait.
 - Changes to the main library, which every platform builds:
   - `DeviceSettings::extra_features` enables features from Vulkan's other feature
     structs (`vlk::DeviceFeatures`, `include/ltb/vlk/device_features.hpp`). Only a GPU
@@ -124,8 +126,10 @@ Steps 3 and 4 of the next steps below.
 - Tested on Linux with RADV (Radeon 890M) and lavapipe: the unit and GPU tests in
   `tests/*/ltb/rt` pass, and the example runs without validation errors. The Linux and
   Windows "full" CI jobs build it and run its tests on lavapipe.
+- Tested on Windows (11 Dec 2026) with an RTX 4070 Ti, MSVC 14.52 and Vulkan SDKs
+  1.4.335 and 1.4.363: everything builds and all tests pass with both, and the example
+  runs and resizes without errors (checked with 1.4.363).
 - Not done:
-  - **Windows** wasn't built or run locally.
   - **No failure tests for the Vulkan calls.** `FailVulkanCall` replaces functions the
     Vulkan library exports, and these are looked up from the device instead.
   - **One build at a time.** Each acceleration structure is built with its own submit

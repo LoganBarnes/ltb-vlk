@@ -43,3 +43,13 @@ struct RayTracingFunctions
 };
 
 } // namespace ltb::vlk
+
+// Vulkan-Hpp 1.4.335 to 1.4.337 only take a dispatcher that this trait is specialized for.
+// Earlier and later versions take any type with the functions' members, and don't have it.
+#if VK_HEADER_VERSION >= 335 && VK_HEADER_VERSION <= 337
+template <>
+struct VULKAN_HPP_NAMESPACE::detail::isDispatchLoader< ltb::vlk::RayTracingFunctions >
+{
+    static constexpr bool value = true;
+};
+#endif
