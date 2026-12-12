@@ -32,11 +32,13 @@ jobs:
           # Clang 19 is the first that can use libstdc++'s std::expected.
           - { name: clang-19, cc: clang-19, cxx: clang++-19, packages: clang-19 }
         config:
+          # Everything, including the ray tracing library (lavapipe can trace rays).
           - name: full
             cmake-args: >-
               -DLTB_VLK_USE_STRICT_FLAGS=ON
               -DLTB_VLK_BUILD_EXAMPLES=ON
               -DLTB_VLK_BUILD_TESTS=ON
+              -DLTB_VLK_BUILD_RAY_TRACING=ON
           # The configuration a host project with its own window, ImGui and shaders uses.
           - name: no-gui
             cmake-args: >-
@@ -298,6 +300,7 @@ jobs:
               -DLTB_VLK_USE_STRICT_FLAGS=ON
               -DLTB_VLK_BUILD_EXAMPLES=ON
               -DLTB_VLK_BUILD_TESTS=ON
+              -DLTB_VLK_BUILD_RAY_TRACING=ON
           - name: no-gui
             cmake-args: >-
               -DLTB_VLK_USE_STRICT_FLAGS=ON

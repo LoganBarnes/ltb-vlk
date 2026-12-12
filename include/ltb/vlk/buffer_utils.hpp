@@ -28,4 +28,11 @@ auto copy_buffer(
     std::vector< vk::BufferCopy > const& buffer_regions
 ) -> utils::Result< void >;
 
+/// \brief The address shaders and acceleration structure builds use to reach `buffer`,
+///        which has to have been created with
+///        `vk::BufferUsageFlagBits::eShaderDeviceAddress` on a device with the
+///        `bufferDeviceAddress` feature enabled.
+[[nodiscard( "Const computation" )]]
+auto buffer_device_address( Device const& device, Buffer const& buffer ) -> vk::DeviceAddress;
+
 } // namespace ltb::vlk

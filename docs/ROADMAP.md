@@ -103,12 +103,51 @@ Steps 3 and 4 of the next steps below.
 - `FailVulkanCall` can make several functions fail at once (one fault per function), and
   can now fail `vkCreateSwapchainKHR`.
 
+### Ray tracing (branch `ray-tracing`, 10 Dec 2026)
+
+- `LTB_VLK_BUILD_RAY_TRACING` (off by default, refused on macOS) builds a second library,
+  `LtbVlk::RayTracing`, from `include/ltb/rt` and `src/ltb/rt`. Its classes are in
+  `ltb::vlk`: `RayTracingFunctions`, `AccelerationStructure`, `RayTracingPipeline`, and
+  `enable_ray_tracing()` for the GPU settings. `ray-tracing-app` is the example.
+- The ray tracing functions are extension functions, which the Vulkan library doesn't
+  export. `RayTracingFunctions` looks them up from the device and is passed to the `vk::`
+  calls as their dispatcher. Vulkan-Hpp 1.4.335 to 1.4.337 only take a dispatcher that
+  `vk::detail::isDispatchLoader` is specialized for, so `ray_tracing_functions.hpp`
+  specializes it for those versions. Earlier and later versions don't have the trait.
+- Changes to the main library, which every platform builds:
+  - `DeviceSettings::extra_features` enables features from Vulkan's other feature
+    structs (`vlk::DeviceFeatures`, `include/ltb/vlk/device_features.hpp`). Only a GPU
+    that supports them is selected.
+  - `VulkanBuffer` allocates device-address memory for a buffer with the usage
+    `eShaderDeviceAddress` (`DeviceMemorySettings::allocate_flags`), and
+    `buffer_device_address()` returns the address.
+  - These are tested in the main suites (`device_features_tests.cpp` in `tests/unit` and
+    `tests/gpu`), so they run on every platform, including macOS.
+- Tested on Linux with RADV (Radeon 890M) and lavapipe: the unit and GPU tests in
+  `tests/*/ltb/rt` pass, and the example runs without validation errors. The Linux and
+  Windows "full" CI jobs build it and run its tests on lavapipe.
+- Tested on Windows (11 Dec 2026) with an RTX 4070 Ti, MSVC 14.52 and Vulkan SDKs
+  1.4.335 and 1.4.363: everything builds and all tests pass with both, and the example
+  runs and resizes without errors (checked with 1.4.363).
+- Not done:
+  - **No failure tests for the Vulkan calls.** `FailVulkanCall` replaces functions the
+    Vulkan library exports, and these are looked up from the device instead.
+  - **One build at a time.** Each acceleration structure is built with its own submit
+    and wait. A scene that changes every frame would want to rebuild or refit the top
+    level structure inside the frame's commands.
+  - **Triangles and closest-hit shaders only.** No any-hit, intersection or callable
+    shaders, and every instance uses the first hit group.
+  - **Fixed formats and depth.** Positions are three 32 bit floats, indices are 32 bit,
+    and only the ray generation shader traces rays (a recursion depth of 1). Each becomes
+    a setting when something needs another value.
+
 ### How to check a change
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DLTB_VLK_USE_STRICT_FLAGS=ON \
   -DLTB_VLK_BUILD_EXAMPLES=ON -DLTB_VLK_BUILD_TESTS=ON
 cmake --build build && ctest --test-dir build
+# Add -DLTB_VLK_BUILD_RAY_TRACING=ON (not on macOS) to build and test the ray tracing library.
 
 # The configuration host projects use. CI builds it too.
 cmake -S . -B build-no-gui -DCMAKE_BUILD_TYPE=Debug -DLTB_VLK_USE_STRICT_FLAGS=ON \

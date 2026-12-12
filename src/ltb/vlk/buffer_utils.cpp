@@ -7,6 +7,7 @@
 #include "ltb/vlk/buffer.hpp"
 #include "ltb/vlk/check.hpp"
 #include "ltb/vlk/command_buffer.hpp"
+#include "ltb/vlk/device.hpp"
 
 // external
 #include <spdlog/spdlog.h>
@@ -55,6 +56,13 @@ auto copy_buffer(
         src_buffer,
         dst_buffer,
         buffer_regions
+    );
+}
+
+auto buffer_device_address( Device const& device, Buffer const& buffer ) -> vk::DeviceAddress
+{
+    return device.get( ).getBufferAddress(
+        vk::BufferDeviceAddressInfo{ }.setBuffer( buffer.get( ) )
     );
 }
 

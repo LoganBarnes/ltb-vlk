@@ -37,6 +37,15 @@ struct CheckFeatureSupport
         -> utils::Result< vk::PhysicalDevice >;
 };
 
+/// \brief Checks the features of Vulkan's other feature structs.
+struct CheckExtraFeatureSupport
+{
+    std::vector< DeviceFeatures > const& extra_features;
+
+    auto operator( )( vk::PhysicalDevice const& physical_device ) const
+        -> utils::Result< vk::PhysicalDevice >;
+};
+
 struct CheckSurfaceSupport
 {
     vk::SurfaceKHR const& surface;

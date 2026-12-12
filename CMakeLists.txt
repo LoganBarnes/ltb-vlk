@@ -40,6 +40,18 @@ option(
   "Build the ImGui integration (ltb::gui, cam::Camera2d). Turn off to use this library without ImGui."
   ON
 )
+option(
+  LTB_VLK_BUILD_RAY_TRACING
+  "Build the ray tracing library (LtbVlk::RayTracing, ltb/rt) and its example. Not available on macOS."
+  OFF
+)
+
+if (LTB_VLK_BUILD_RAY_TRACING AND APPLE)
+  message(
+    FATAL_ERROR
+    "LTB_VLK_BUILD_RAY_TRACING isn't available on macOS: MoltenVK doesn't have the Vulkan ray tracing extensions."
+  )
+endif ()
 
 if (LTB_VLK_BUILD_EXAMPLES AND NOT LTB_VLK_BUILD_GUI)
   message(FATAL_ERROR "LTB_VLK_BUILD_EXAMPLES needs LTB_VLK_BUILD_GUI: the example apps use ImGui.")
@@ -275,6 +287,44 @@ target_link_libraries(
   PRIVATE
   $<BUILD_INTERFACE:LtbVlk::warnings>
 )
+
+# ##############################################################################
+# Ray Tracing Library
+# ##############################################################################
+# A separate library, so projects that don't trace rays don't build or link it.
+if (LTB_VLK_BUILD_RAY_TRACING)
+  file(
+    GLOB_RECURSE
+    LtbVlk_RAY_TRACING_SOURCE_FILES
+    LIST_DIRECTORIES
+    false
+    CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_LIST_DIR}/src/ltb/rt/*.cpp
+  )
+
+  add_library(
+    LtbVlkRayTracing
+    ${LtbVlk_RAY_TRACING_SOURCE_FILES}
+  )
+  add_library(
+    LtbVlk::RayTracing
+    ALIAS
+    LtbVlkRayTracing
+  )
+  target_link_libraries(
+    LtbVlkRayTracing
+    PUBLIC
+    LtbVlk::LtbVlk
+    PRIVATE
+    $<BUILD_INTERFACE:LtbVlk::warnings>
+  )
+  set_target_properties(
+    LtbVlkRayTracing
+    PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    WINDOWS_EXPORT_ALL_SYMBOLS ON
+  )
+endif ()
 
 # ##############################################################################
 # Applications

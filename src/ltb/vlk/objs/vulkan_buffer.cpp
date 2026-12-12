@@ -41,12 +41,20 @@ auto VulkanBuffer::create( VulkanGpu const& gpu, VulkanBufferSettings settings )
         )
     );
 
+    // A buffer whose address is used needs memory that was allocated for that.
+    auto allocate_flags = vk::MemoryAllocateFlags{ };
+    if ( settings.buffer_usage & vk::BufferUsageFlagBits::eShaderDeviceAddress )
+    {
+        allocate_flags |= vk::MemoryAllocateFlagBits::eDeviceAddress;
+    }
+
     LTB_CHECK(
         auto chunk,
         allocate_memory_chunk(
             device,
             { buffer.memory_requirements( ) },
-            settings.memory_properties
+            settings.memory_properties,
+            allocate_flags
         )
     );
     auto const& memory_range = chunk.layout.ranges.front( );

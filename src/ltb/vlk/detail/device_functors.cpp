@@ -105,6 +105,30 @@ auto CheckFeatureSupport::operator( )( vk::PhysicalDevice const& physical_device
     return physical_device;
 }
 
+auto CheckExtraFeatureSupport::operator( )( vk::PhysicalDevice const& physical_device ) const
+    -> utils::Result< vk::PhysicalDevice >
+{
+    for ( auto const& requested : extra_features )
+    {
+        // The GPU fills in a struct of the same type with what it supports.
+        auto supported   = requested.cleared( );
+        auto features_2  = vk::PhysicalDeviceFeatures2{ };
+        features_2.pNext = supported.chain_in_front_of( nullptr );
+        physical_device.getFeatures2( &features_2 );
+
+        if ( auto const unsupported = first_unsupported_feature( requested, supported ) )
+        {
+            return LTB_MAKE_UNEXPECTED_ERROR(
+                "feature {} of {} (counting from 0, in the order the struct declares them) "
+                "isn't supported on this device",
+                unsupported.value( ),
+                vk::to_string( requested.structure_type( ) )
+            );
+        }
+    }
+    return physical_device;
+}
+
 auto CheckSurfaceSupport::operator( )( vk::PhysicalDevice const& physical_device ) const
     -> utils::Result< vk::PhysicalDevice >
 {

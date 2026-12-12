@@ -90,6 +90,7 @@ auto DeviceMemory::create( Device const& device, DeviceMemorySettings const sett
                               .setHandleType( vk::ExternalMemoryHandleTypeFlagBits::eOpaqueFd )
                               .setFd( settings.import_fd.value_or( -1 ) );
     auto dedicated_info = vk::MemoryDedicatedAllocateInfo{ }.setImage( settings.dedicated_image );
+    auto flags_info     = vk::MemoryAllocateFlagsInfo{ }.setFlags( settings.allocate_flags );
 
     auto const prepend = [ &alloc_info ]( auto& info ) -> void {
         info.pNext = alloc_info.pNext;
@@ -106,6 +107,10 @@ auto DeviceMemory::create( Device const& device, DeviceMemorySettings const sett
     if ( settings.dedicated_image )
     {
         prepend( dedicated_info );
+    }
+    if ( settings.allocate_flags )
+    {
+        prepend( flags_info );
     }
 
     VK_CHECK( auto memory, device.get( ).allocateMemoryUnique( alloc_info ) );

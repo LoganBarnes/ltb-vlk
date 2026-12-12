@@ -33,6 +33,10 @@ struct DeviceMemorySettings
     ///        simplest to always set it when sharing image memory.
     vk::Image dedicated_image = nullptr;
 
+    /// \brief `eDeviceAddress` for memory that backs a buffer whose address is used (one
+    ///        created with `vk::BufferUsageFlagBits::eShaderDeviceAddress`).
+    vk::MemoryAllocateFlags allocate_flags = { };
+
     /// \brief Extra structs to chain onto `vk::MemoryAllocateInfo`, for platform-specific
     ///        options without a setting here (e.g. `vk::ImportMemoryWin32HandleInfoKHR`).
     void const* p_next = nullptr;

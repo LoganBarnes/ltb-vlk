@@ -18,7 +18,8 @@ namespace ltb::vlk
 auto allocate_memory_chunk(
     Device const&                                device,
     std::vector< vk::MemoryRequirements > const& memory_requirements,
-    vk::MemoryPropertyFlags const                memory_properties
+    vk::MemoryPropertyFlags const                memory_properties,
+    vk::MemoryAllocateFlags const                allocate_flags
 ) -> utils::Result< MemoryChunk >
 {
     auto memory_layout = compute_memory_layout( memory_requirements );
@@ -35,6 +36,7 @@ auto allocate_memory_chunk(
             {
                 .allocation_size   = memory_layout.total_size,
                 .memory_type_index = memory_type_index,
+                .allocate_flags    = allocate_flags,
             }
         )
     );

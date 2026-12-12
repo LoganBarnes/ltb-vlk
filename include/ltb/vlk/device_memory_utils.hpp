@@ -23,7 +23,8 @@ struct MemoryChunk
 auto allocate_memory_chunk(
     Device const&                                device,
     std::vector< vk::MemoryRequirements > const& memory_requirements,
-    vk::MemoryPropertyFlags                      memory_properties
+    vk::MemoryPropertyFlags                      memory_properties,
+    vk::MemoryAllocateFlags                      allocate_flags = { }
 ) -> utils::Result< MemoryChunk >;
 
 auto append_memory_size(
